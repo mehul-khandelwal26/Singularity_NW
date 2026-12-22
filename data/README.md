@@ -15,7 +15,7 @@ python -m venv .venv
 ```
 
 Installation may require access to PyPI. The requirements include pytest
-for testing, requests for future HTTP downloads and filelock for future
+for testing, requests for HTTP downloads and filelock for
 cache coordination. Windows also installs tzdata for the Asia/Kolkata
 time zone. Other systems need an IANA time zone database or the tzdata package.
 
@@ -100,3 +100,51 @@ One process holds the cache lock. We move validated files into place
 before updating SQLite. After a crash, the next run isolates leftover
 parts and ignores unindexed files until reimport. Do not edit the cache
 or publish raw reports. Logs may contain local paths.
+
+## Run the downloader
+
+Start at the repository root. The first command prints dates without
+touching the cache. For the second command, put original final ZIPs
+obtained with permission directly in the ignored folder `data/raw/inbox`.
+Keep the original filenames. We never change the files in the inbox.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.download --plan --end 2021-11-30 --sessions 60
+.\.venv\Scripts\python.exe -m data.download --import-dir data/raw/inbox --end 2021-11-30 --sessions 60
+.\.venv\Scripts\python.exe -m data.download --verify-only
+```
+
+Without dates we check the pilot window. Use `--date 2021-11-30` for
+one day. For the full period, use `--start 2020-12-19 --end 2026-12-18`
+with `--calendar PATH`. We have no reviewed six-year calendar yet.
+For a custom session count give a start date that covers the lookback.
+When a calendar file is supplied with a count but no start, coverage
+must begin on 19 December 2020.
+
+The summary counts verified sessions against expected sessions. Exit code
+0 means the plan printed or all requested sessions passed. Code 1 means
+coverage is incomplete. Code 2 indicates an input, lock or storage error.
+Verification records results and isolates damaged files. To recover a gap,
+add the missing original and repeat the import. Dates never shift to make
+up for missing files.
+
+Check exchange corrections before reusing the cache. Use `--refresh`
+with an import to compare a replacement. Inspect the pending table and
+both files. Use `--date YYYY-MM-DD --accept-revision SHA256 --evidence URL`
+only after confirming the correction. For an official delay, record
+`--date YYYY-MM-DD --pending-notice URL` and retry the import later.
+The operator checks evidence and finality. The program cannot prove
+publication from filenames or a date inside the CSV.
+
+The separate `--authorized-download` mode requires explicit NSE rights
+for automated archive access. We have not established those rights.
+Use offline imports for this project. No mode runs automatically.
+
+## What we have checked
+
+On Windows with Python 3.14.3, 33 offline tests passed. Our synthetic
+pilot went from 59 to 60 verified files after we restored one October
+report. The checksums then matched a clean import. We have verified
+no actual NSE ZIPs yet. See [developer checks](../VALIDATION.md).
+The downloader does not select stocks or produce prices.csv.
+Git ignores data/raw/, data/prices.csv and data/universe.csv.

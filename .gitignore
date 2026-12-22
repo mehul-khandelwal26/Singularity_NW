@@ -17,6 +17,8 @@ cmake-build-*/
 
 # Raw data
 data/raw/
+data/prices.csv
+data/universe.csv
 
 # Environment variables and secrets
 .env

@@ -2,7 +2,8 @@
 
 This document records the data-related challenges identified during the development of the Singularity project and the approach we plan to take for each of them. We will update it as we explore the historical data, implement the pipeline and discover additional issues.
 
-**Status:** Initial design, 20 December 2026. The cases and approaches described below have not yet been implemented or independently validated.
+**Status:** The initial design dates from 20 December 2026. Section 6 records
+which downloader checks we have tested. Independent validation is pending.
 
 ## 1. Dataset scope
 
@@ -75,7 +76,20 @@ We will record source URLs, coverage, download dates, input checksums and adjust
 
 ## 6. Maintaining this document
 
-We will continue to maintain this register throughout extraction, normalization, corporate-action processing and validation. All 26 cases, including the 21 initial cases and the five additions, are currently **Planned**. A case can progress through the following statuses:
+The table below covers the downloader only. Tests use synthetic inputs.
+Cases outside this table are still planned. No case has independent sign-off.
+
+| Cases | Status | Tests and remaining work |
+| --- | --- | --- |
+| D04 | Investigating | [Calendar](tests/test_calendar.py) and [HTTP](tests/test_downloader.py) cover closures, special sessions and 404s. Check later notices and collect calendars outside the pilot. |
+| D06, D07 | Implemented | [Archive tests](tests/test_validator.py) and [HTTP tests](tests/test_downloader.py) check schema, dates, malformed content and retries. Verify naming, fields and coverage against original reports. |
+| D03, D08–D11 | Planned beyond the initial checks | [Archive tests](tests/test_validator.py) exercise non-EQ retention, repeated EQ symbols and numeric checks. Dated identity, transitions, duplicate resolution and anomaly reporting remain open. |
+| D20 | Implemented for raw reports | [Integration tests](tests/test_integration.py) compare recovered and clean runs. Rebuilding derived outputs remains planned. |
+| D22 | Investigating | [Integration tests](tests/test_integration.py) cover manual delay evidence and a later final file. Publication and finality still need source verification. |
+| D23, D26 | Implemented for raw reports | [Cache tests](tests/test_manifest.py) cover corruption, recovery and overlapping lock attempts. Test separate processes and final output publication later. |
+| D24 | Investigating | [Cache tests](tests/test_manifest.py) retain both versions and require evidence to accept a change. Checking revision notices is manual. |
+
+A case can progress through the following statuses:
 
 - **Planned** — identified, with a proposed approach.
 - **Investigating** — being examined using actual data and source evidence.
