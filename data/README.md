@@ -1,7 +1,7 @@
 # NSE cash-market data pipeline
 
-Stage 1 provides a Python package and offline environment checks. The
-downloader and its command-line interface have not been implemented.
+We are collecting daily cash-market reports for 19 December 2020 through
+18 December 2026. Our first target is the 60 sessions ending 30 November 2021.
 
 ## Setup
 
@@ -26,7 +26,7 @@ time zone. Other systems need an IANA time zone database or the tzdata package.
 .\.venv\Scripts\python.exe -m pytest -q data/tests
 ```
 
-Expect two tests in `data/tests/test_setup.py`. They check that Python
+The two tests in `data/tests/test_setup.py` check that Python
 imports this checkout's `data.bhavcopy` package and can load the exchange
 time zone. Neither test contacts NSE or requires market data. Add future
 offline tests under `data/tests/` using filenames matching `test_*.py`.
@@ -34,3 +34,13 @@ offline tests under `data/tests/` using filenames matching `test_*.py`.
 Git ignores the local `.venv/`, Python and pytest caches, and `data/raw/`.
 Reserve `data/raw/` for original reports and generated download records.
 See [EDGE_CASES.md](EDGE_CASES.md) for planned data-quality checks.
+
+## Report names
+
+[NSE reports](https://www.nseindia.com/all-reports) lists 8 July 2024 as
+the switch to CM-UDiFF Common Bhavcopy Final. We expect legacy names like
+`cm30NOV2021bhav.csv.zip` before then and names like
+`BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip` afterwards.
+The URL tests check naming only. Availability and archive contents still
+need checking against permitted samples. [NSE terms](https://www.nseindia.com/nse-terms-of-use)
+prohibit systematic or automated website collection.
