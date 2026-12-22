@@ -74,3 +74,13 @@ volume and turnover. We retain other series in the original ZIP. A bad EQ
 row holds the whole report for review. The provisional floor of 1,000
 distinct EQ symbols catches small files but cannot establish completeness.
 Calibrate it against permitted samples before relying on coverage.
+
+## Requests
+
+Only use the HTTP transport with separate permission covering automated
+retrieval from the archive. We wait at least two seconds between requests,
+use 10-second connect and 30-second read timeouts and try at most three
+times per date. We honour Retry-After or stop the run for waits over
+30 seconds. Redirects, access challenges and rate limits stop retrieval.
+A 404 stays unresolved. It cannot change the calendar or prove a delay
+in publication. Tests use simulated responses.
