@@ -44,3 +44,18 @@ the switch to CM-UDiFF Common Bhavcopy Final. We expect legacy names like
 The URL tests check naming only. Availability and archive contents still
 need checking against permitted samples. [NSE terms](https://www.nseindia.com/nse-terms-of-use)
 prohibit systematic or automated website collection.
+
+## Which dates count?
+
+The [2021 cash-market circular](https://nsearchives.nseindia.com/content/circulars/CMTR46623.pdf)
+gives us a provisional window from 2 September to 30 November. We exclude
+10 September, 15 October, 5 and 19 November and weekends. We include
+4 November for Muhurat trading. That gives 60 expected sessions. Later
+notices and actual reports still need reconciliation. A missing report
+leaves a gap in those 60 dates.
+
+For other periods supply a reviewed CSV with `date,session,source` for
+every calendar day, including closures. Use ISO dates, regular, special
+or closed, and the supporting exchange notice URL. Mark live weekend
+trading special. Check revised notices and exclude mock sessions.
+The loader checks completeness and duplicates. Review of sources is manual.
