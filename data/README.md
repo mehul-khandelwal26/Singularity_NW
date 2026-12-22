@@ -84,3 +84,19 @@ times per date. We honour Retry-After or stop the run for waits over
 30 seconds. Redirects, access challenges and rate limits stop retrieval.
 A 404 stays unresolved. It cannot change the calendar or prove a delay
 in publication. Tests use simulated responses.
+
+## Local records
+
+We keep original ZIPs in `data/raw/bhavcopy/YYYY/MM/<sha256>/`. The SQLite
+manifest records requests and outcomes in events, original files in
+versions and the current and proposed checksums in accepted and pending.
+A cache hit requires validation and a matching SHA-256. If that fails we
+isolate the file and retain its checksum. A different valid download
+stays pending until someone checks the evidence. Even a repacked ZIP
+can change the hash. Review before calling Cache.accept_revision with
+the date, pending digest and supporting evidence.
+
+One process holds the cache lock. We move validated files into place
+before updating SQLite. After a crash, the next run isolates leftover
+parts and ignores unindexed files until reimport. Do not edit the cache
+or publish raw reports. Logs may contain local paths.
