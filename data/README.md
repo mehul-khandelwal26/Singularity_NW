@@ -59,3 +59,18 @@ every calendar day, including closures. Use ISO dates, regular, special
 or closed, and the supporting exchange notice URL. Mark live weekend
 trading special. Check revised notices and exclude mock sessions.
 The loader checks completeness and duplicates. Review of sources is manual.
+
+## Checking a report
+
+We read the single expected CSV inside the ZIP to the end so Python checks
+its CRC. Both files have a 32 MiB limit. All rows must match the requested
+date. Headers determine the format. The required columns are in
+`bhavcopy/validator.py`. Legacy dates use DD-MMM-YYYY and UDiFF uses ISO.
+We use CLOSE or ClsPric, TOTTRDQTY or TtlTradgVol and TOTTRDVAL or
+TtlTrfVal. Traded-value units still need confirmation before selection.
+
+We count all rows and check EQ identities, duplicates, OHLC bounds,
+volume and turnover. We retain other series in the original ZIP. A bad EQ
+row holds the whole report for review. The provisional floor of 1,000
+distinct EQ symbols catches small files but cannot establish completeness.
+Calibrate it against permitted samples before relying on coverage.
