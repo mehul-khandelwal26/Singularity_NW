@@ -88,7 +88,9 @@ class Cache:
             detail = "Checksum mismatch"
         except (InvalidReport, FileNotFoundError) as exc:
             # New validation rules can flag unchanged, previously accepted bytes.
-            if isinstance(exc, InvalidReport) and exc.status in {"SCHEMA_REVIEW", "IDENTITY_REVIEW"}:
+            if isinstance(exc, InvalidReport) and exc.status in {
+                "SCHEMA_REVIEW", "IDENTITY_REVIEW", "SERIES_REVIEW"
+            }:
                 with path.open("rb") as stream:
                     if hashlib.file_digest(stream, "sha256").hexdigest() == checksum:
                         self.log(day, relative, exc.status, str(exc), checksum=checksum)
@@ -102,6 +104,7 @@ class Cache:
     def reconcile(self, day, *, folder=None, client=None, refresh=False, pending_notice=None):
         url = archive_url(day)
         filename = url.split("/")[-1]
+        review_status = None
         try:
             old, valid = self.current(day)
         except InvalidReport as review:
@@ -109,8 +112,7 @@ class Cache:
             if pending_notice is not None:
                 return self.log(day, pending_notice, "NOTICE_CONFLICT",
                                 f"Accepted report requires {review.status}", checksum=old)
-            if not refresh:
-                return review.status
+            review_status = review.status
             # A corrected file still needs the normal revision approval.
             valid = False
         if pending_notice is not None:
@@ -120,11 +122,18 @@ class Cache:
                                 f"Accepted report is {state}. Publication status unchanged.",
                                 checksum=old)
             return self.log(day, pending_notice, "PENDING_PUBLICATION")
-        if valid and not refresh:
+        if old and not refresh:
             pending = self.db.execute("SELECT checksum FROM pending WHERE day=?", (str(day),)).fetchone()
-            if pending:
-                return self.log(day, url, "REVISION_PENDING", checksum=pending[0])
-            return self.log(day, url, "CACHED", checksum=old)
+            # Verification should show the correction even if the old copy is
+            # damaged. An import must still be able to recover that copy.
+            verify_only = folder is None and client is None
+            if pending and (valid or review_status or verify_only):
+                detail = "" if valid else review_status or "CACHE_CORRUPT"
+                return self.log(day, url, "REVISION_PENDING", detail, checksum=pending[0])
+            if review_status:
+                return review_status
+            if valid:
+                return self.log(day, url, "CACHED", checksum=old)
 
         source = url
         if folder is not None:

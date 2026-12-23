@@ -73,6 +73,8 @@ def check_table(stream, day, minimum):
             raise InvalidReport("DATE_MISMATCH", f"Row {reader.line_num} has date {stamp[:30]}")
         if not symbol or not series:
             raise InvalidReport("ROW_ERROR", f"Missing identity at row {reader.line_num}")
+        if series != "EQ" and series.upper() == "EQ":
+            raise InvalidReport("SERIES_REVIEW", f"Unexpected series {series} at row {reader.line_num}")
         if series != "EQ":
             continue
         if symbol in equities:

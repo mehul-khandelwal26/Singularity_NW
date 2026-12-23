@@ -1,5 +1,6 @@
 """Sequential transport for separately authorized access only."""
 
+import re
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -8,6 +9,18 @@ import requests
 
 from .sources import archive_url
 from .validator import MAX_BYTES, InvalidReport, validate
+
+# HTTP allows the current GMT date and two historical spellings.
+# The email parser alone also accepts trailing text and unknown zones.
+SHORT_DAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+LONG_DAY = r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+TIME = r"[0-9]{2}:[0-9]{2}:[0-9]{2}"
+HTTP_DATE = re.compile(
+    rf"{SHORT_DAY}, [0-9]{{2}} {MONTH} [0-9]{{4}} {TIME} GMT"
+    rf"|{LONG_DAY}, [0-9]{{2}}-{MONTH}-[0-9]{{2}} {TIME} GMT"
+    rf"|{SHORT_DAY} {MONTH} [ 0-9][0-9] {TIME} [0-9]{{4}}"
+)
 
 
 class Failure(Exception):
@@ -19,11 +32,15 @@ class Failure(Exception):
 def retry_delay(value, now=None):
     if value is None:
         return 0
-    value = value.strip()
+    value = value.strip(" \t")
     try:
         if value.isascii() and value.isdecimal():
             return int(value)
+        if not HTTP_DATE.fullmatch(value):
+            return float("inf")
         until = parsedate_to_datetime(value)
+        if value[:3] != ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[until.weekday()]:
+            return float("inf")
         if until.tzinfo is None:
             until = until.replace(tzinfo=timezone.utc)
         return max(0, (until - (now or datetime.now(timezone.utc))).total_seconds())

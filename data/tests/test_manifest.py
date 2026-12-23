@@ -55,12 +55,35 @@ def test_lock_and_restart(tmp_path):
         assert cache.reconcile(DAY, pending_notice="synthetic") == "PENDING_PUBLICATION"
 
 
-@pytest.mark.parametrize("modern,status", [(True, "SCHEMA_REVIEW"), (False, "IDENTITY_REVIEW")])
+def test_pending_revision_during_recovery(tmp_path, make_zip):
+    path = make_zip(DAY, count=1000)
+    original = path.read_bytes()
+    with open_cache(tmp_path / "raw") as cache:
+        assert cache.reconcile(DAY, folder=tmp_path) == "VERIFIED"
+        saved = next(cache.root.rglob("*.zip"))
+        make_zip(DAY, count=1001)
+        assert cache.reconcile(DAY, folder=tmp_path, refresh=True) == "REVISION_PENDING"
+        saved.write_bytes(b"damaged")
+        assert cache.reconcile(DAY) == "REVISION_PENDING"
+        assert not saved.exists()
+        assert cache.db.execute("SELECT detail FROM events ORDER BY id DESC LIMIT 1").fetchone() == (
+            "CACHE_CORRUPT",
+        )
+        path.write_bytes(original)
+        assert cache.reconcile(DAY, folder=tmp_path) == "REVISION_PENDING"
+        assert saved.read_bytes() == original
+
+
+@pytest.mark.parametrize("modern,status", [
+    (True, "SCHEMA_REVIEW"), (False, "IDENTITY_REVIEW"), (False, "SERIES_REVIEW")
+])
 def test_quarantine_and_previous_acceptance(tmp_path, make_zip, modern, status):
     def change(table):
+        if status == "SERIES_REVIEW":
+            return table.replace(",EQ,", ",eq,", 1)
         return table if modern else table.replace("INE", "!", 1)
 
-    path = make_zip(DAY, modern=modern, count=1000, change=change)
+    path = make_zip(DAY, modern=modern, count=1001, change=change)
     with open_cache(tmp_path / "raw") as cache:
         assert cache.reconcile(DAY, folder=tmp_path) == status
         assert cache.current(DAY) == (None, False)
@@ -81,6 +104,14 @@ def test_quarantine_and_previous_acceptance(tmp_path, make_zip, modern, status):
         make_zip(DAY, count=1000)
         assert cache.reconcile(DAY, folder=tmp_path, refresh=True) == "REVISION_PENDING"
         pending, = cache.db.execute("SELECT checksum FROM pending").fetchone()
+    with open_cache(tmp_path / "raw") as cache:
+        assert cache.reconcile(DAY) == "REVISION_PENDING"
+        event = cache.db.execute(
+            "SELECT detail, checksum FROM events ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        assert event == (status, pending)
+        assert cache.reconcile(DAY, pending_notice="notice") == "NOTICE_CONFLICT"
+        assert cache.reconcile(DAY) == "REVISION_PENDING"
         cache.accept_revision(DAY, pending, "synthetic correction")
         assert cache.current(DAY) == (pending, True)
         assert sha256(held.read_bytes()).hexdigest() == digest
