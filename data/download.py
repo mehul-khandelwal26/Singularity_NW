@@ -42,7 +42,11 @@ def arguments(argv):
         parser.error("Import folder does not exist")
     if args.pending_notice is not None and (not args.date or not args.pending_notice.strip()):
         parser.error("Give a single date and publication evidence")
-    if args.accept_revision is not None and not (args.date and args.evidence):
+    if args.evidence is not None and args.accept_revision is None:
+        parser.error("--evidence requires --accept-revision")
+    if args.accept_revision is not None and not (
+        args.date and args.accept_revision.strip() and (args.evidence or "").strip()
+    ):
         parser.error("Give a single date and revision evidence")
     return args
 
@@ -56,6 +60,10 @@ def run(args, rows, root, session):
             print(day, kind)
         print(f"{expected} expected sessions")
         return 0
+    if not expected:
+        print(f"No trading sessions from {min(rows)} to {max(rows)}. "
+              "Use --plan to inspect closed dates.")
+        return 2
     with open_cache(root) as cache:
         for day, (kind, source) in rows.items():
             cache.log(day, source, kind.upper())
@@ -67,6 +75,10 @@ def run(args, rows, root, session):
                                      refresh=args.refresh, pending_notice=args.pending_notice)
             counts[status] += 1
             print(day, status)
+            if status == "NOTICE_CONFLICT":
+                print("Notice recorded for review. An accepted report already exists "
+                      "in the manifest. Check its integrity and publication evidence.")
+                return 2
             if client and client.stopped:
                 print("Retrieval suspended. Check access and retry instructions.")
                 break

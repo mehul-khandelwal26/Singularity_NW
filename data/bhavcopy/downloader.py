@@ -16,37 +16,47 @@ class Failure(Exception):
         self.status = status
 
 
-def retry_delay(value):
-    if not value:
+def retry_delay(value, now=None):
+    if value is None:
         return 0
+    value = value.strip()
     try:
-        if value.isdecimal():
+        if value.isascii() and value.isdecimal():
             return int(value)
-        return (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+        until = parsedate_to_datetime(value)
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        return max(0, (until - (now or datetime.now(timezone.utc))).total_seconds())
     except (TypeError, ValueError, OverflowError):
         return float("inf")
 
 
 class Downloader:
-    def __init__(self, session, *, authorized=False, sleep=time.sleep):
+    def __init__(self, session, *, authorized=False, sleep=time.sleep, clock=time.monotonic):
         if not authorized:
             raise PermissionError("Separate NSE authorization required")
         self.session = session
         self.sleep = sleep
+        self.clock = clock
+        self.retry_at = 0
         self.stopped = False
 
     def fetch(self, day, path, record):
         if self.stopped:
             raise Failure("ACCESS_RESTRICTED", "Retrieval suspended")
         for attempt, delay in enumerate((2, 2, 5), 1):
-            self.sleep(delay)
+            # The server's deadline applies even when the previous date ran out of attempts.
+            self.sleep(max(delay, self.retry_at - self.clock()))
             code = None
-            wait = 0
             try:
                 with self.session.get(archive_url(day), stream=True, timeout=(10, 30),
                                       allow_redirects=False) as response:
                     code = response.status_code
                     wait = retry_delay(response.headers.get("Retry-After"))
+                    if wait > 30:
+                        self.stopped = True
+                    else:
+                        self.retry_at = self.clock() + wait
                     if code in (401, 403, 407, 429) or 300 <= code < 400:
                         raise Failure("ACCESS_RESTRICTED", f"Stopped on HTTP {code}")
                     if code == 404:
@@ -73,11 +83,9 @@ class Downloader:
             except (InvalidReport, Failure) as exc:
                 error = Failure(exc.status, str(exc))
             record(attempt, code, error.status, str(error))
-            if error.status == "ACCESS_RESTRICTED" or wait > 30:
+            if error.status == "ACCESS_RESTRICTED":
                 self.stopped = True
             if self.stopped or attempt == 3 or error.status not in {
                 "UNRESOLVED_MISSING", "DOWNLOAD_FAILED", "CORRUPT_RESPONSE"
             } or (code and 400 <= code < 500 and code not in (404, 408)):
                 raise error
-            if wait > 0:
-                self.sleep(wait)

@@ -81,11 +81,11 @@ Cases outside this table are still planned. No case has independent sign-off.
 
 | Cases | Status | Tests and remaining work |
 | --- | --- | --- |
-| D04 | Investigating | [Calendar](tests/test_calendar.py) and [HTTP](tests/test_downloader.py) cover closures, special sessions and 404s. Check later notices and collect calendars outside the pilot. |
-| D06, D07 | Implemented | [Archive tests](tests/test_validator.py) and [HTTP tests](tests/test_downloader.py) check schema, dates, malformed content and retries. Verify naming, fields and coverage against original reports. |
-| D03, D08–D11 | Planned beyond the initial checks | [Archive tests](tests/test_validator.py) exercise non-EQ retention, repeated EQ symbols and numeric checks. Dated identity, transitions, duplicate resolution and anomaly reporting remain open. |
+| D04 | Investigating | [CLI tests](tests/test_integration.py) reject operations with no sessions except planning. [Calendar](tests/test_calendar.py) and [HTTP](tests/test_downloader.py) cover special sessions and 404s. Check later notices. |
+| D06, D07 | Implemented for synthetic inputs | [HTTP tests](tests/test_downloader.py) cover retry deadlines across dates. [Archive](tests/test_validator.py) and [cache](tests/test_manifest.py) tests flag date and schema conflicts for review and preserve evidence. Verify naming, exceptions and coverage with originals. |
+| D03, D08–D11 | Partial | [Archive tests](tests/test_validator.py) exercise non-EQ retention, EQ check digits, same-day symbol and ISIN conflicts and numeric checks. Dated identity, transitions, duplicate resolution and anomaly reporting remain open. |
 | D20 | Implemented for raw reports | [Integration tests](tests/test_integration.py) compare recovered and clean runs. Rebuilding derived outputs remains planned. |
-| D22 | Investigating | [Integration tests](tests/test_integration.py) cover manual delay evidence and a later final file. Publication and finality still need source verification. |
+| D22 | Investigating | [Integration tests](tests/test_integration.py) cover a delay before acceptance and conflicting notices after acceptance, including missing and damaged copies. Conflicts retain the notice and accepted checksum. Publication and finality still need source verification. |
 | D23, D26 | Implemented for raw reports | [Cache tests](tests/test_manifest.py) cover corruption, recovery and overlapping lock attempts. Test separate processes and final output publication later. |
 | D24 | Investigating | [Cache tests](tests/test_manifest.py) retain both versions and require evidence to accept a change. Checking revision notices is manual. |
 

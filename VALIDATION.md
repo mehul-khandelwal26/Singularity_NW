@@ -29,3 +29,29 @@ assumptions, and a real 60-session comparison. The HTTP tests use mocks.
 Before merge a teammate who did not implement the change should record
 their name, date, tested commit, environment, commands, inputs, expected
 and actual results, limitations, failures, fixes and retests here.
+
+## Downloader review follow-up, 23 December 2026
+
+Codex reproduced the five findings on bf38612 and tested the working
+tree changes on Windows with Python 3.14.3 and pytest 9.2.0. These are
+developer checks with temporary files, synthetic ZIPs and mocked HTTP.
+Independent testing and real archive checks remain pending.
+
+| Input | Before | Expected and observed after the fix |
+| --- | --- | --- |
+| Third 503 asks for 20 seconds, next trading date follows | Waited 2 seconds | Waited 20 seconds on the simulated clock, or 14 after 6 elapsed |
+| Revision on 5 November 2021 | Returned success with 0/0 | Returned 2 and explained the closure. Planning still worked |
+| Notice after acceptance | Returned CACHED with no notice event | Recorded NOTICE_CONFLICT and returned 2. Missing and damaged copies retained the accepted history |
+| UDiFF headers in a November 2021 archive | Accepted | Held for schema review. Also checked legacy headers on 8 July 2024 |
+| Malformed and shared EQ identifiers | Accepted | Held for identity review. A ticker change between days passed |
+
+The old fixtures used short placeholders. We replaced them with synthetic
+ISINs and checked the validator against fixed examples too. For unchanged
+older files flagged by the new checks we confirmed that the original bytes
+survived review and acceptance of a corrected version.
+
+From the repository root, `python -m pytest -q data/tests` passed 33 tests
+before editing and 65 after editing, with no failures. `python -m pip check`
+found no broken requirements. The 1,000-symbol floor remains provisional.
+We have no new evidence on zero-volume rows, non-EQ blanks, traded-value
+units, schema exceptions or exchange publication and revision practices.

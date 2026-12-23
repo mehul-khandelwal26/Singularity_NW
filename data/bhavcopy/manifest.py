@@ -1,5 +1,6 @@
 """One writer per cache. Publish original bytes before committing their index."""
 
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -86,6 +87,12 @@ class Cache:
                 return checksum, True
             detail = "Checksum mismatch"
         except (InvalidReport, FileNotFoundError) as exc:
+            # New validation rules can flag unchanged, previously accepted bytes.
+            if isinstance(exc, InvalidReport) and exc.status in {"SCHEMA_REVIEW", "IDENTITY_REVIEW"}:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() == checksum:
+                        self.log(day, relative, exc.status, str(exc), checksum=checksum)
+                        raise
             detail = str(exc)
         if path.exists():
             detail += " isolated as " + isolate(self.root, path)
@@ -95,7 +102,24 @@ class Cache:
     def reconcile(self, day, *, folder=None, client=None, refresh=False, pending_notice=None):
         url = archive_url(day)
         filename = url.split("/")[-1]
-        old, valid = self.current(day)
+        try:
+            old, valid = self.current(day)
+        except InvalidReport as review:
+            old, = self.db.execute("SELECT checksum FROM accepted WHERE day=?", (str(day),)).fetchone()
+            if pending_notice is not None:
+                return self.log(day, pending_notice, "NOTICE_CONFLICT",
+                                f"Accepted report requires {review.status}", checksum=old)
+            if not refresh:
+                return review.status
+            # A corrected file still needs the normal revision approval.
+            valid = False
+        if pending_notice is not None:
+            if old:
+                state = "verified" if valid else "missing or damaged"
+                return self.log(day, pending_notice, "NOTICE_CONFLICT",
+                                f"Accepted report is {state}. Publication status unchanged.",
+                                checksum=old)
+            return self.log(day, pending_notice, "PENDING_PUBLICATION")
         if valid and not refresh:
             pending = self.db.execute("SELECT checksum FROM pending WHERE day=?", (str(day),)).fetchone()
             if pending:
@@ -109,8 +133,6 @@ class Cache:
             if not original.is_file():
                 return self.log(day, source, "UNRESOLVED_MISSING")
         elif client is None:
-            if pending_notice and not old:
-                return self.log(day, pending_notice, "PENDING_PUBLICATION")
             return self.log(day, source, "CACHE_CORRUPT" if old and not valid else "UNRESOLVED_MISSING")
 
         def record(attempt, http, status, error):

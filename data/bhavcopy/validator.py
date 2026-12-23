@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import re
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -10,7 +11,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .sources import MONTHS, archive_url
+from .sources import MONTHS, SWITCH, archive_url
 
 MAX_BYTES = 32 * 1024 * 1024
 FIELDS = {
@@ -33,6 +34,18 @@ class Report:
     checksum: str
 
 
+def valid_isin(isin):
+    """Check ISO 6166 structure and check digit, without assuming an issuer country."""
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
+        return False
+    digits = "".join(str(int(char, 36)) for char in isin)
+    total = 0
+    for index, digit in enumerate(reversed(digits)):
+        value = int(digit) * (2 if index % 2 else 1)
+        total += value // 10 + value % 10
+    return total % 10 == 0
+
+
 def check_table(stream, day, minimum):
     reader = csv.reader(stream, strict=True)
     header = [name.strip() for name in next(reader, [])]
@@ -47,6 +60,7 @@ def check_table(stream, day, minimum):
         expected = f"{day.day:02}-{MONTHS[day.month - 1]}-{day.year}"
 
     equities = set()
+    identifiers = {}
     count = 0
     for row in reader:
         if not row:
@@ -61,8 +75,15 @@ def check_table(stream, day, minimum):
             raise InvalidReport("ROW_ERROR", f"Missing identity at row {reader.line_num}")
         if series != "EQ":
             continue
-        if not isin or symbol in equities:
-            raise InvalidReport("ROW_ERROR", f"Missing ISIN or repeated EQ symbol at row {reader.line_num}")
+        if symbol in equities:
+            raise InvalidReport("ROW_ERROR", f"Repeated EQ symbol {symbol} at row {reader.line_num}")
+        if not valid_isin(isin):
+            raise InvalidReport("IDENTITY_REVIEW", f"Missing or invalid EQ ISIN at row {reader.line_num}")
+        if isin in identifiers:
+            raise InvalidReport("IDENTITY_REVIEW",
+                                f"EQ ISIN {isin} shared by {identifiers[isin]} and {symbol} "
+                                f"at row {reader.line_num}")
+        identifiers[isin] = symbol
         equities.add(symbol)
         if any(len(v) > 40 or not v.replace(".", "", 1).isdecimal() for v in values):
             raise InvalidReport("ROW_ERROR", f"Invalid numeric field at row {reader.line_num}")
@@ -70,6 +91,9 @@ def check_table(stream, day, minimum):
         if not (0 < low <= opening <= high and low <= close <= high and
                 volume == int(volume) and turnover >= 0):
             raise InvalidReport("ROW_ERROR", f"Invalid EQ values at row {reader.line_num}")
+    expected_schema = "legacy" if day < SWITCH else "udiff"
+    if schema != expected_schema:
+        raise InvalidReport("SCHEMA_REVIEW", f"{day} expected {expected_schema}, detected {schema}")
     if len(equities) < minimum:
         raise InvalidReport("LOW_COVERAGE", f"Only {len(equities)} distinct EQ symbols")
     return schema, count, len(equities)

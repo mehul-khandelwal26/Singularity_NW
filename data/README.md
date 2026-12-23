@@ -75,6 +75,20 @@ row holds the whole report for review. The provisional floor of 1,000
 distinct EQ symbols catches small files but cannot establish completeness.
 Calibrate it against permitted samples before relying on coverage.
 
+For each EQ row we check the [ISO 6166 ISIN](https://committee.iso.org/sites/tc68/home/articles/content-left-area/articles/what-is-isin.html)
+format and check digit. We allow any two uppercase ASCII letters as the
+prefix. Passing this check does not establish that the identifier was issued.
+An invalid ISIN or two EQ tickers sharing one ISIN triggers IDENTITY_REVIEW.
+A repeated EQ ticker still gives ROW_ERROR. These checks start afresh each day.
+
+If the headers point to a different format than the date suggests, we
+record SCHEMA_REVIEW. A reissued report could explain the difference.
+Inspect the event detail and the copy in `data/raw/quarantine/` against
+official evidence. Neither review status counts towards coverage.
+An unchanged file accepted under older rules stays in place. Use
+`--refresh` to submit a corrected version for normal revision review.
+There is no automatic exception for republications.
+
 ## Requests
 
 Only use the HTTP transport with separate permission covering automated
@@ -84,6 +98,11 @@ times per date. We honour Retry-After or stop the run for waits over
 30 seconds. Redirects, access challenges and rate limits stop retrieval.
 A 404 stays unresolved. It cannot change the calendar or prove a delay
 in publication. Tests use simulated responses.
+
+The same downloader remembers the server deadline across dates, including
+after the third attempt. The next wait is the longer of the usual delay
+and the time remaining. A malformed Retry-After suspends retrieval.
+The deadline lives only for this run. Check server instructions before restarting.
 
 ## Local records
 
@@ -136,13 +155,21 @@ only after confirming the correction. For an official delay, record
 The operator checks evidence and finality. The program cannot prove
 publication from filenames or a date inside the CSV.
 
+Only `--plan` accepts a range made up entirely of closed days. Other
+operations return 2. Use `--evidence` only with `--accept-revision`.
+Before the first acceptance a delay notice records PENDING_PUBLICATION
+and returns 1. After acceptance it records NOTICE_CONFLICT and returns 2,
+even if the local copy is now missing or damaged. Check the events table
+for the notice, checksum and cache findings. The accepted version remains
+on record.
+
 The separate `--authorized-download` mode requires explicit NSE rights
 for automated archive access. We have not established those rights.
 Use offline imports for this project. No mode runs automatically.
 
 ## What we have checked
 
-On Windows with Python 3.14.3, 33 offline tests passed. Our synthetic
+On Windows with Python 3.14.3, 65 offline tests passed. Our synthetic
 pilot went from 59 to 60 verified files after we restored one October
 report. The checksums then matched a clean import. We have verified
 no actual NSE ZIPs yet. See [developer checks](../VALIDATION.md).

@@ -1,10 +1,11 @@
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, Mock
 
 import pytest
 import requests
 
 from data.bhavcopy.calendar import CUTOFF
-from data.bhavcopy.downloader import Downloader, Failure
+from data.bhavcopy.downloader import Downloader, Failure, retry_delay
 
 
 def reply(code, body=b"", **headers):
@@ -25,10 +26,10 @@ def test_retry(tmp_path, make_zip):
     session, sleep, log = Mock(), Mock(), Mock()
     body = make_zip(CUTOFF, count=1000).read_bytes()
     session.get.side_effect = [requests.Timeout(), reply(503, **{"Retry-After": "7"}), reply(200, body)]
-    client = Downloader(session, authorized=True, sleep=sleep)
+    client = Downloader(session, authorized=True, sleep=sleep, clock=lambda: 0)
     assert client.fetch(CUTOFF, tmp_path / "part", log).rows == 1000
     assert log.call_count == 3
-    sleep.assert_any_call(7)
+    assert [call.args[0] for call in sleep.call_args_list] == [2, 2, 7]
     assert session.get.call_args.kwargs["timeout"] == (10, 30)
 
 
@@ -51,3 +52,39 @@ def test_failures(tmp_path, response, status, calls):
     assert session.get.call_count == calls
     if calls == 1:
         assert client.stopped
+
+
+@pytest.mark.parametrize("elapsed,expected", [(0, 20), (6, 14), (21, 2)])
+def test_last_retry_applies_to_next_session(tmp_path, elapsed, expected):
+    session = Mock()
+    session.get.side_effect = [
+        reply(503), reply(503), reply(503, **{"Retry-After": "20"}), reply(403)
+    ]
+    waits = []
+    clock = Mock(return_value=100)
+    client = Downloader(session, authorized=True, sleep=waits.append, clock=clock)
+    with pytest.raises(Failure, match="503"):
+        client.fetch(CUTOFF - timedelta(days=1), tmp_path / "part", Mock())
+    clock.return_value += elapsed
+    with pytest.raises(Failure, match="403"):
+        client.fetch(CUTOFF, tmp_path / "part", Mock())
+    assert waits == [2, 2, 5, expected]
+
+
+def test_retry_dates_and_invalid_headers():
+    now = datetime(2021, 11, 30, tzinfo=timezone.utc)
+    assert retry_delay("Tue, 30 Nov 2021 00:00:12 GMT", now) == 12
+    assert retry_delay("Mon, 29 Nov 2021 00:00:00 GMT", now) == 0
+    assert retry_delay(" 30 ", now) == 30
+    assert retry_delay("later", now) == float("inf")
+
+
+@pytest.mark.parametrize("value", ["later", "31"])
+def test_suspension_persists(tmp_path, value):
+    session = Mock()
+    session.get.return_value = reply(503, **{"Retry-After": value})
+    client = Downloader(session, authorized=True, sleep=Mock())
+    for day in (CUTOFF - timedelta(days=1), CUTOFF):
+        with pytest.raises(Failure):
+            client.fetch(day, tmp_path / "part", Mock())
+    assert session.get.call_count == 1

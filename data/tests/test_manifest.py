@@ -1,3 +1,5 @@
+from hashlib import sha256
+
 import pytest
 from filelock import Timeout
 
@@ -51,3 +53,34 @@ def test_lock_and_restart(tmp_path):
     with open_cache(tmp_path) as cache:
         assert list((tmp_path / "quarantine").iterdir())
         assert cache.reconcile(DAY, pending_notice="synthetic") == "PENDING_PUBLICATION"
+
+
+@pytest.mark.parametrize("modern,status", [(True, "SCHEMA_REVIEW"), (False, "IDENTITY_REVIEW")])
+def test_quarantine_and_previous_acceptance(tmp_path, make_zip, modern, status):
+    def change(table):
+        return table if modern else table.replace("INE", "!", 1)
+
+    path = make_zip(DAY, modern=modern, count=1000, change=change)
+    with open_cache(tmp_path / "raw") as cache:
+        assert cache.reconcile(DAY, folder=tmp_path) == status
+        assert cache.current(DAY) == (None, False)
+        held = next((cache.root / "quarantine").iterdir())
+        assert held.read_bytes() == path.read_bytes()
+        detail, = cache.db.execute("SELECT detail FROM events WHERE status=?", (status,)).fetchone()
+        assert held.name in detail
+
+        # Simulate the same bytes accepted by the earlier validator.
+        digest = sha256(path.read_bytes()).hexdigest()
+        cache.db.execute("INSERT INTO versions(day, checksum, path) VALUES(?,?,?)",
+                         (str(DAY), digest, str(held.relative_to(cache.root))))
+        cache.db.execute("INSERT INTO accepted VALUES(?,?)", (str(DAY), digest))
+        assert cache.reconcile(DAY) == status
+        assert cache.reconcile(DAY, pending_notice="notice") == "NOTICE_CONFLICT"
+        assert held.read_bytes() == path.read_bytes()
+        assert not cache.db.execute("SELECT 1 FROM events WHERE status='CACHE_CORRUPT'").fetchone()
+        make_zip(DAY, count=1000)
+        assert cache.reconcile(DAY, folder=tmp_path, refresh=True) == "REVISION_PENDING"
+        pending, = cache.db.execute("SELECT checksum FROM pending").fetchone()
+        cache.accept_revision(DAY, pending, "synthetic correction")
+        assert cache.current(DAY) == (pending, True)
+        assert sha256(held.read_bytes()).hexdigest() == digest

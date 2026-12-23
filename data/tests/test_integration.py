@@ -82,3 +82,66 @@ def test_interrupted_http_then_restart(tmp_path, make_zip):
         assert cache.reconcile(CUTOFF, client=client) == "VERIFIED"
         assert cache.reconcile(CUTOFF, client=client) == "CACHED"
         assert session.get.call_count == 4
+
+
+@pytest.mark.parametrize("mode", [
+    ["--accept-revision", "abc", "--evidence", "notice"],
+    ["--pending-notice", "notice"], ["--verify-only"], ["--authorized-download"]
+])
+def test_closed_day_requires_plan(tmp_path, mode, capsys):
+    root = tmp_path / "raw"
+    day = ["--date", "2021-11-05"]
+    assert main(day + mode, root) == 2
+    assert "No trading sessions" in capsys.readouterr().out
+    assert main(day + ["--plan"], root) == 0
+    assert "2021-11-05 closed" in capsys.readouterr().out
+    assert not root.exists()
+
+
+def test_closed_range_import(tmp_path):
+    args = ["--start", "2021-11-05", "--end", "2021-11-07"]
+    assert main(args + ["--import-dir", str(tmp_path)], tmp_path / "raw") == 2
+
+
+@pytest.mark.parametrize("mode", [
+    ["--verify-only", "--evidence", "unused"],
+    ["--accept-revision", "", "--evidence", "notice"],
+    ["--accept-revision", "digest", "--evidence", " "],
+])
+def test_invalid_evidence(tmp_path, mode):
+    with pytest.raises(SystemExit) as error:
+        main(["--date", str(CUTOFF)] + mode, tmp_path)
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize("state", ["verified", "missing", "corrupt"])
+def test_notice_after_acceptance(tmp_path, make_zip, state, capsys):
+    root = tmp_path / "raw"
+    args = ["--date", str(CUTOFF)]
+    make_zip(CUTOFF, count=1000)
+    assert main(args + ["--import-dir", str(tmp_path)], root) == 0
+    with open_cache(root) as cache:
+        digest, valid = cache.current(CUTOFF)
+        assert valid
+        saved = next(cache.root.rglob("*.zip"))
+        if state == "missing":
+            saved.unlink()
+        if state == "corrupt":
+            saved.write_bytes(b"broken")
+    assert main(args + ["--pending-notice", "delay"], root) == 2
+    assert "NOTICE_CONFLICT" in capsys.readouterr().out
+    with open_cache(root) as cache:
+        event = cache.db.execute(
+            "SELECT source, checksum, detail FROM events WHERE status='NOTICE_CONFLICT'"
+        ).fetchone()
+        assert event[:2] == ("delay", digest)
+        assert ("verified" in event[2]) == (state == "verified")
+        assert cache.current(CUTOFF) == (digest, state == "verified")
+
+
+def test_notice_before_first_report(tmp_path):
+    assert main(["--date", str(CUTOFF), "--pending-notice", "delay"], tmp_path) == 1
+    with open_cache(tmp_path) as cache:
+        assert cache.db.execute(
+            "SELECT source FROM events WHERE status='PENDING_PUBLICATION'"
+        ).fetchone() == ("delay",)
