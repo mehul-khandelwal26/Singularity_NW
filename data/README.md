@@ -57,8 +57,7 @@ sessions. Across the seven yearly files retrieved on 24 December 2026,
 we counted 2,796,382 EQ observations on 1,453 distinct dates within the
 project window. We found no duplicate symbol or ISIN within an EQ session.
 The earliest observation was 21 December 2020 and the latest was
-30 October 2026. We still need the tail through 18 December 2026 and a
-calendar check for earlier gaps. Provider files can change. We did not
+30 October 2026. The pinned revision below covers the same dates. Provider files can change. We did not
 record a pinned provider revision for this comparison.
 
 Later that day we downloaded the seven unadjusted NSE files for 2020–2026
@@ -165,14 +164,21 @@ within the file.
 
 The CLI stops at the first import or validation failure with exit code 1.
 Exit code 0 means the available rows passed, even for an empty interval.
-Check the observed bounds and the provisional pilot's missing EQ dates
-and unexpected dates separately. We have no reviewed six-year calendar.
+The CLI compares each requested date with [the NSE calendar](nse_calendar.csv).
+A session needs at least one EQ row to count as matched. A BE-only or BZ-only
+session appears under missing EQ. Any series on a closed day is unexpected.
+Dates after the pinned revision’s 30 October 2026 cutoff appear separately
+when no rows are available. Update the cutoff when changing revisions.
+Calendar errors stop the import. Date discrepancies appear in the summary
+and leave the exit code unchanged. This check cannot detect a missing
+individual stock on a day when other EQ stocks traded.
 
 On the pinned files, the pilot matched all 60 planned dates with
 97,043 EQ, 11,171 BE and 2,015 BZ rows. The project range returned
 3,144,272 rows across 1,453 dates, including 2,796,382 EQ rows.
-The last observation was 30 October 2026. We still need coverage
-through 18 December.
+All 1,453 sessions through 30 October 2026 matched. No rows fell on
+closed days. The remaining 34 sessions run from 2 November through
+18 December, including Muhurat trading on Sunday 8 November.
 
 ## Read an NSE ZIP and compare sources
 
@@ -258,17 +264,16 @@ storage error. Only `--plan` accepts a range with no trading sessions.
 The [2021 NSE cash-market circular](https://nsearchives.nseindia.com/content/circulars/CMTR46623.pdf)
 gives a provisional window from 2 September through 30 November 2021.
 We exclude weekends, 10 September, 15 October, 5 November and 19 November.
-Muhurat trading on 4 November counts as a session. Later notices and
-actual reports still need reconciliation.
+Muhurat trading on 4 November counts as a session. All 60 sessions appear in the pinned files.
 
-Outside the pilot, supply a reviewed CSV with columns `date,session,source`.
+For downloader plans outside the pilot, supply a CSV with columns `date,session,source`.
 Include every calendar day in the requested range, using ISO dates,
 `regular`, `special` or `closed`, and the supporting exchange notice.
 Mark live weekend sessions as special and exclude mock trading. The loader
 checks gaps and duplicates. Review the evidence separately.
 
 For the full project window use `--start 2020-12-19 --end 2026-12-18` with
-`--calendar PATH`. The six-year calendar is not bundled. With a custom
+`--calendar data/nse_calendar.csv`. The TejHQ CLI uses this file by default. With a custom
 calendar and `--sessions`, give a start date that covers the lookback.
 Without one the loader requires coverage from 19 December 2020.
 

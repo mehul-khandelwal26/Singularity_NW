@@ -71,3 +71,23 @@ def last_sessions(rows, count):
     # Keep closed days in the selected range for the plan and audit log.
     first_session = trading_days[-count]
     return {day: info for day, info in rows.items() if day >= first_session}
+
+
+def reconcile(plan, observed, eq_dates, coverage_end):
+    """Compare dates in a requested window against a fixed provider cutoff."""
+    expected = set()
+    for day, (kind, _) in plan.items():
+        if kind != "closed":
+            expected.add(day)
+
+    missing = []
+    uncovered = []
+    for day in sorted(expected.difference(eq_dates)):
+        if day > coverage_end and day not in observed:
+            uncovered.append(day)
+        else:
+            missing.append(day)
+
+    unexpected = sorted(observed - expected)
+    matched = len(expected.intersection(eq_dates))
+    return matched, missing, uncovered, unexpected

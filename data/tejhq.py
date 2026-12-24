@@ -14,11 +14,13 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from .bhavcopy.calendar import CUTOFF, START, calendar
+from .bhavcopy.calendar import CUTOFF, calendar, reconcile
 from .observations import InvalidReport, Observation, validated_observations
 
 ROOT = Path(__file__).resolve().parent / "raw" / "tejhq"
 REVISION = "376e581bdbc05aa7705e3724d6f83d112f3adce3"
+COVERAGE_END = date(2026, 10, 30)  # Last session in REVISION
+CALENDAR = Path(__file__).with_name("nse_calendar.csv")
 BATCH_SIZE = 8192
 # Projection order matches Observation, with symbol in the ticker position.
 COLUMNS = {
@@ -144,18 +146,14 @@ def read_observations(start: date, end: date, *, root: Path = ROOT,
             raise ValueError(f"{path.name}: {error}") from error
 
 
-def pilot_summary(start, end, dates, eq_counts):
-    first = max(start, START)
-    last = min(end, CUTOFF)
-    if first > last:
-        return
-    plan = calendar(first, last)
-    expected = {day for day, (kind, _) in plan.items() if kind != "closed"}
-    observed = {day for day in dates if first <= day <= last}
-    matched = expected.intersection(eq_counts)
-    print("Provisional pilot EQ dates:", len(matched), "of", len(expected), "planned")
-    print("Missing EQ:", sorted(day.isoformat() for day in expected - matched))
-    print("Unexpected:", sorted(day.isoformat() for day in observed - expected))
+def report_sessions(plan, dates, eq_counts):
+    matched, missing, uncovered, unexpected = reconcile(
+        plan, dates, eq_counts.keys(), COVERAGE_END
+    )
+    print("Matched EQ sessions:", matched, "of", matched + len(missing) + len(uncovered))
+    print("Missing EQ:", [day.isoformat() for day in missing])
+    print("Unexpected:", [day.isoformat() for day in unexpected])
+    print("Beyond provider coverage:", len(uncovered), [day.isoformat() for day in uncovered])
     for day, (kind, _) in plan.items():
         if kind == "special" or day == CUTOFF:
             print(day, "EQ:", eq_counts[day])
@@ -165,12 +163,19 @@ def main(argv=None, *, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", type=date.fromisoformat, required=True)
     parser.add_argument("--end", type=date.fromisoformat, required=True)
+    parser.add_argument("--calendar", type=Path, default=CALENDAR)
     args = parser.parse_args(argv)
     start, end = args.start, args.end
     print("Requested:", start, "through", end)
     counts = Counter(EQ=0, BE=0, BZ=0)
     dates = set()
     eq_counts = Counter()
+    try:
+        plan = calendar(start, end, args.calendar)
+    except (OSError, ValueError) as error:
+        print("Calendar failed:", error)
+        return 1
+
     try:
         for row in read_observations(start, end, root=root):
             counts[row.series] += 1
@@ -195,8 +200,7 @@ def main(argv=None, *, root=ROOT):
             print("No observations after", max(dates), "through", end)
     else:
         print("No observations in requested range")
-    pilot_summary(start, end, dates, eq_counts)
-    print("Only available rows were checked. Full historical calendar completeness is unverified.")
+    report_sessions(plan, dates, eq_counts)
     return 0
 
 

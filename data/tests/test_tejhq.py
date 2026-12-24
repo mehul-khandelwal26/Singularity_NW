@@ -188,7 +188,7 @@ def test_cli_reports_gaps_and_unexpected_dates(tmp_path, capsys):
     assert "Missing EQ: ['2021-09-03', '2021-09-06']" in output
     assert "Unexpected: ['2021-09-04']" in output
     assert "No observations after 2021-09-04 through 2021-09-06" in output
-    assert "completeness is unverified" in output
+    assert "Matched EQ sessions: 1 of 3" in output
 
 
 def test_cli_empty_and_failure(tmp_path, capsys):
@@ -197,3 +197,36 @@ def test_cli_empty_and_failure(tmp_path, capsys):
     assert "No observations" in capsys.readouterr().out
     assert tejhq.main(["--start", str(DAY), "--end", str(DAY)], root=tmp_path) == 1
     assert "Validation failed: ROW_ERROR" in capsys.readouterr().out
+
+
+def test_calendar_coverage():
+    from data.bhavcopy.calendar import FIRST, LAST, calendar, reconcile
+
+    plan = calendar(FIRST, LAST, tejhq.CALENDAR)
+    assert len(plan) == 2191
+    assert plan[date(2026, 11, 8)][0] == "special"
+    assert plan[date(2024, 1, 22)][0] == "closed"
+    assert plan[date(2023, 6, 28)][0] == "regular"
+    matched, missing, tail, unexpected = reconcile(plan, set(), set(), tejhq.COVERAGE_END)
+    assert matched == 0
+    assert len(missing) == 1453
+    assert missing[-1] == tejhq.COVERAGE_END
+    assert len(tail) == 34
+    assert tail[-1] == LAST
+    assert unexpected == []
+
+
+def test_non_eq_session_and_closed_weekend(tmp_path, capsys):
+    write_year(tmp_path, [dict(ROW, series="BE")])
+    assert tejhq.main(["--start", str(DAY), "--end", str(DAY)], root=tmp_path) == 0
+    assert "Missing EQ: ['2021-09-02']" in capsys.readouterr().out
+    assert tejhq.main(["--start", "2021-09-04", "--end", "2021-09-05"], root=tmp_path) == 0
+    assert "Matched EQ sessions: 0 of 0" in capsys.readouterr().out
+
+
+def test_bad_calendar(tmp_path, capsys):
+    path = tmp_path / "calendar.csv"
+    path.write_text("date,session,source\n")
+    args = ["--start", str(DAY), "--end", str(DAY), "--calendar", str(path)]
+    assert tejhq.main(args, root=tmp_path) == 1
+    assert "Calendar failed: Calendar has gaps" in capsys.readouterr().out
