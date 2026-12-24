@@ -38,3 +38,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Local market data and generated tables
+/data/processed/
+/data/exports/
+/data/**/*.parquet
+/data/**/*.zip
+/data/**/*.sqlite3*

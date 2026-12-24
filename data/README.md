@@ -1,9 +1,77 @@
-# NSE cash-market Bhavcopies
+# Historical NSE equity data
 
-The downloader keeps original daily ZIPs and tracks which trading sessions
-have a usable report. The default window covers 60 expected sessions ending
-30 November 2021. Stock selection, price adjustments and the final
-`prices.csv` are separate, planned steps.
+We need 60 trading sessions to measure liquidity before choosing our 60
+stocks. Those are separate counts. The selection window runs from
+2 September through 30 November 2021. We have two original ZIPs in that
+window. TejHQ has EQ records for all 60 dates in our current plan.
+
+## Why we changed sources
+
+We started with one official Bhavcopy per trading day. That gave us the
+original prices, quantities, traded values and security identifiers. We
+could validate files locally, but we couldn't reliably retrieve them
+from Python. The 30 November 2021 report made the difference easy to test.
+
+| Where we tried it | What happened |
+| --- | --- |
+| Our Windows laptop, using the browser | The [original ZIP](https://nsearchives.nseindia.com/content/historical/EQUITIES/2021/NOV/cm30NOV2021bhav.csv.zip) downloaded immediately. |
+| Same laptop, Python Requests | DNS, TCP and TLS checks passed. HEAD timed out at 15 and 30 seconds. GET timed out after 30 seconds waiting for the HTTP status line. |
+| Codex cloud, Python GET | The Envoy gateway returned HTTP 503 with a connection reset before upstream headers. |
+
+The local timeout gave us no HTTP status. The cloud 503 came from the
+gateway. Neither result establishes that NSE blocked us. In a separate
+local server test we returned a 503 followed by the original ZIP. The
+downloader retried, verified the bytes and reused the cached copy.
+
+We chose the [TejHQ yearly NSE files](https://huggingface.co/datasets/tejhq/indian-markets/tree/main/nse)
+for the historical series. Each file contains unadjusted prices, volume
+and turnover for EQ, BE and BZ. Some other series in the original ZIPs
+are absent. We only select EQ observations, so a missing row alone
+cannot tell us why a security stopped appearing.
+
+## What matched on 24 December 2026
+
+We checked the original ZIPs downloaded in our browser against the
+2021 and 2024 TejHQ files retrieved for this comparison. The figures below
+come from a separate analysis. The CLI currently imports ZIPs only.
+
+| Session | NSE format | All NSE rows | NSE EQ | TejHQ EQ | Unmatched EQ rows | Different values |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 Nov 2021, Muhurat | Legacy | 2,017 | 1,668 | 1,668 | 0 | 0 |
+| 30 Nov 2021, selection cutoff | Legacy | 2,140 | 1,675 | 1,675 | 0 | 0 |
+| 8 Jul 2024, format change | UDiFF | 2,815 | 1,909 | 1,909 | 0 | 0 |
+
+To repeat the check, use the raw `nse/year=YYYY/nse_YYYY.parquet`
+files. Filter each source to EQ for the same date, check uniqueness,
+then join on date, symbol and ISIN, keeping unmatched rows from both
+sides. Compare open, high, low, close, volume and traded value in rupees
+(`turnover` in TejHQ). All 31,512 values across 5,252 matched rows
+agreed exactly. We also checked that turnover divided by volume fell
+between the day's low and high for each sampled EQ row.
+
+TejHQ derives these prices from exchange reports. This comparison checks
+that the sampled data survived conversion. The remaining 58 selection
+dates have yet to be compared with originals. The 2024 sample tests the
+format change and falls outside the selection window.
+
+## Coverage and remaining work
+
+The 2021 file contained 97,043 EQ observations across the 60 planned
+sessions. Across the seven yearly files retrieved on 24 December 2026,
+we counted 2,796,382 EQ observations on 1,453 distinct dates within the
+project window. We found no duplicate symbol or ISIN within an EQ session.
+The earliest observation was 21 December 2020 and the latest was
+30 October 2026. We still need the tail through 18 December 2026 and a
+calendar check for earlier gaps. Provider files can change. We did not
+record a pinned provider revision for this comparison.
+
+Next we'll read Parquet and NSE CSVs through separate importers that
+produce the same fields. We'll keep each source's dates and checksums
+separate. A Parquet row cannot mark a ZIP as verified in SQLite.
+We'll handle cleaning, eligibility, selection and split and bonus
+adjustments ourselves. We won't feed pre-adjusted prices into that step.
+
+See [data usage](../DATA_LICENSE.md) before obtaining or sharing data.
 
 ## Setup and offline tests
 
@@ -21,7 +89,7 @@ Installation may require PyPI access. The tests use synthetic ZIPs, temporary
 caches and simulated HTTP responses. Windows installs tzdata for Asia/Kolkata.
 Other systems need the IANA time zone database or tzdata.
 
-## Plan, import and verify
+## Plan, import and verify NSE ZIPs
 
 ```powershell
 .\.venv\Scripts\python.exe -m data.download --plan --end 2021-11-30 --sessions 60
@@ -32,6 +100,10 @@ Other systems need the IANA time zone database or tzdata.
 1. Check the plan. It lists calendar dates and counts expected sessions without opening the cache.
 2. Put permitted final ZIPs directly in `data/raw/inbox/` under their original names. Import copies them into the cache after validation. Repeat the import to fill gaps. A missing report never shifts the window.
 3. Verify the cache. This records events and can move damaged copies to quarantine. Use `--date 2021-11-30` with a mode to check one date.
+
+With just the two November ZIPs in an empty pilot cache, expect 2/60 verified
+and 58 missing. A second run reports two cache hits. This is expected even
+when the separate Parquet analysis covers all 60 dates.
 
 The summary compares usable reports with expected sessions. Exit code 0 means
 the plan printed or all requested sessions passed. Code 1 means incomplete
@@ -77,9 +149,9 @@ Other series stay in the original ZIP. Reading the entire CSV checks its CRC.
 
 Validation stops at the first failure. A row error can therefore surface
 before a format mismatch. The provisional floor of 1,000 distinct EQ
-symbols catches small files but cannot prove completeness. We still need
-permitted originals to confirm filenames, columns, coverage, traded-value
-units, zero-volume observations, non-EQ blanks and historical exceptions.
+symbols catches small files but cannot prove completeness. The three originals
+passed these checks. Historical exceptions, including zero-volume rows
+and blank fields outside EQ, still need investigation if encountered.
 
 ## Cache and review
 
@@ -106,8 +178,7 @@ corrections manually. Add `--refresh` to an import to submit a replacement.
 If the old report needs review or is damaged, verification shows the pending
 correction and keeps the original finding in the event history. Reimporting
 the original can restore damaged bytes without approving the correction.
-After confirming the
-correction, use `--date YYYY-MM-DD --accept-revision SHA256 --evidence URL`.
+After confirming the correction, use `--date YYYY-MM-DD --accept-revision SHA256 --evidence URL`.
 
 For a documented publication delay use `--date YYYY-MM-DD --pending-notice URL`.
 Before first acceptance this records `PENDING_PUBLICATION` and returns 1.

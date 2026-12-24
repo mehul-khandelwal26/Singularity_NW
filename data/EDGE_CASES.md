@@ -1,8 +1,8 @@
 # Data pipeline edge cases
 
-The downloader keeps daily NSE cash-market reports for the requested
-period within 19 December 2020 to 18 December 2026. The current checks use
-synthetic reports and simulated HTTP. Independent validation is pending.
+We checked three original NSE ZIPs and compared their EQ rows with the
+unadjusted TejHQ files. The [comparison](README.md#what-matched-on-24-december-2026)
+covers two legacy reports and one UDiFF report. Independent validation is pending.
 
 The planned dataset covers 60 securities, 20 each from the large-, mid-
 and small-cap groups. Evaluation starts on 19 December 2021, with earlier
@@ -23,8 +23,8 @@ See the [README](README.md) for commands and the cache layout.
 | ID | Risk | Current handling | Remaining work |
 | --- | --- | --- | --- |
 | D04 | A closure or special session changes the expected dates. | The provisional pilot includes Muhurat trading. Other dates require a reviewed calendar. Only planning accepts a closed-only range. A 404 leaves a gap. | Reconcile later notices, unexpected closures and special weekend sessions. |
-| D06 | An incomplete transfer, HTML response, wrong date or corrupt ZIP could enter the dataset. | Check the expected member, CRC, required headers, dates throughout the report and EQ coverage. Retry transient failures within limits. Carry Retry-After across dates and suspend on ambiguous instructions. | Confirm source behaviour and the provisional 1,000-symbol floor against originals. |
-| D07 | A format change could shift fields or units. | Detect legacy and UDiFF headers, including reordered fields, BOMs and trailing columns. Hold unexpected date and schema combinations for review after row checks. Stop on the first error. | Check historical exceptions around 8 July 2024 and confirm traded-value units. Normalization is planned. |
+| D06 | An incomplete transfer, HTML response, wrong date or corrupt ZIP could enter the dataset. | Check the expected member, CRC, required headers, dates throughout the report and EQ coverage. Retry transient failures within limits. Carry Retry-After across dates and suspend on ambiguous instructions. | Keep HTTP failures separate from calendar closures. The three sample ZIPs passed the provisional 1,000-symbol floor. Check it across more dates. |
+| D07 | A format change could shift fields or units. | Detect legacy and UDiFF headers, including reordered fields, BOMs and trailing columns. Hold unexpected date and schema combinations for review after row checks. Stop on the first error. | Both formats matched TejHQ turnover in rupees on the sampled dates. Recheck units during normalization. |
 | D20 | A later success could hide a historical gap. | Recheck the requested range, validate cached files and retry missing dates on import. Compare clean and recovered runs using original checksums. | Rebuild affected derived outputs and record dataset versions and parameters. |
 | D22 | A final report may still be unpublished. | Record an evidenced delay before acceptance. Later notices raise a conflict and preserve the accepted checksum. Reject unexpected member names. | Verify finality and actual publication timing from exchange evidence. |
 | D23 | A cached file changes or becomes unreadable. | Compare SHA-256 before reuse. Isolate damaged copies, preserve the old checksum and allow recovery. Unchanged bytes flagged by newer review rules stay in place. | Check recovery against original archives. A changed checksum alone cannot establish a revision. |
@@ -71,7 +71,7 @@ splits and bonuses and exclude cash dividends.
 | ID | Risk | Planned handling |
 | --- | --- | --- |
 | D17 | Using later information can introduce survivorship or look-ahead bias. | Record the 30 November 2021 constituent snapshot separately from publication evidence. Check availability before evaluation. Escalate late, missing or uncertain evidence to the team. Never replace a member based on later performance or disappearance. |
-| D19 | A second source may disagree with NSE. | Compare at least 20 reproducibly sampled observations by security, date and adjustment basis. Record tolerances, both values, explanations and unresolved differences. |
+| D19 | A second source may disagree with NSE. | All 5,252 EQ rows matched on three dates. Track Parquet coverage separately from verified ZIPs. Compare at least 20 reproducibly sampled observations by security, date and adjustment basis. Record tolerances, both values, explanations and unresolved differences. |
 | D25 | An interrupted build could leave inconsistent prices and metadata. | Build and check schema, counts, uniqueness and coverage in a temporary location. Publish a complete version together. Test interruption before and during publication and keep the previous verified version available. |
 
 ## Reviewing changes
