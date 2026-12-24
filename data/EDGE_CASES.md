@@ -52,9 +52,9 @@ Cross-date mapping and stock-level gap analysis are planned.
 | --- | --- | --- |
 | D01 | A company lists after the window starts. | Planned. Use the official listing date or label the first observation as a proxy. Never create earlier prices. |
 | D02 | A suspension, halt, delisting or long inactivity interrupts trading. | Planned. Record status and effective dates, preserve genuine history and keep the original cohort. Distinguish security events from missing files. |
-| D03 | A security moves between EQ and BE or another series. | Partial. Preserve all series and flag unexpected EQ capitalization. Track both directions of transitions by date and export only eligible EQ rows later. |
+| D03 | A security moves between EQ and BE or another series. | The snapshot audit counts EQ, BE, BZ and absent sessions separately and stops on an unknown constituent series. Dated series transitions and export eligibility remain open. |
 | D05 | A security is missing from an otherwise valid report. | Planned. Check listing, suspension, delisting, series, trading activity and source coverage. Keep unexplained gaps open. Never invent or forward-fill prices or volumes. |
-| D08 | Tickers change or get reused, and ISINs can change. | Partial. Check EQ ISIN structure and check digit. Flag shared identifiers within a day. Historical mapping requires dated evidence. Treat similar names as candidates and retain conflicting matches for review. |
+| D08 | Tickers change or get reused, and ISINs can change. | The snapshot audit records consecutive sessions for each ticker and ISIN, including other spellings as separate evidence. Full EQ coverage can still carry an identity flag. Historical mapping requires further evidence. |
 | D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. TejHQ rows are sorted by date before validation across batches. Cross-source matches are allowed. Comparison and conflict quarantine are planned. |
 | D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
 | D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Partial. Open and close must lie within the daily range. Zero volume alone is allowed. Review zero volume and moves of ±20% or more against actions and gaps before drawing conclusions. Cross-day flags are planned. |
@@ -80,7 +80,10 @@ splits and bonuses and exclude cash dividends.
 | --- | --- | --- |
 | D17 | Using later information can introduce survivorship or look-ahead bias. | Record the 30 November 2021 constituent snapshot separately from publication evidence. Check availability before evaluation. Escalate late, missing or uncertain evidence to the team. Never replace a member based on later performance or disappearance. |
 | D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. All 5,252 rows matched on three dates. Broader sampling and independent review remain open. |
-| D25 | An interrupted build could leave inconsistent prices and metadata. | Build and check schema, counts, uniqueness and coverage in a temporary location. Publish a complete version together. Test interruption before and during publication and keep the previous verified version available. |
+| D25 | An interrupted build could leave inconsistent prices and metadata. | Each constituent audit writes a unique temporary CSV before replacing the previous file. Publishing prices and metadata together remains planned. |
+
+[Constituent tests](tests/test_constituents.py) cover D03, D08, D17 and D25,
+including the observation cutoff and failed or overlapping writes.
 
 [Reader tests](tests/test_reader.py) cover both NSE schemas, official close
 and non-EQ handling (D03, D07). [Comparison tests](tests/test_compare.py)

@@ -374,10 +374,25 @@ index cap come from the PDF. The cutoff ISIN comes from the matching
 30 November ticker in TejHQ. All 500 closing prices matched. A price
 match alone cannot establish continuity across a rename or split.
 
-The EQ, BE and BZ counts use the exact historical ticker. An absent day
-means no row under that spelling. For example, ANGELONE shares an ISIN
-with ANGELBRKG. We keep those histories separate pending review.
-AFFLE, CESC, IRCTC and KPRMILL each have two ISINs in the window.
+The EQ, BE, BZ and absent counts add up to 60 for each snapshot ticker.
+An absent day means no row under that spelling. An unexpected series for
+a constituent stops the audit before it replaces the previous CSV.
+
+`full_eq` means the ticker traded in EQ on all 60 sessions. Of the 479
+tickers with full EQ coverage, CESC, IRCTC and KPRMILL each had two ISINs.
+The other 476 have no detected identity flags. These are coverage counts,
+not an eligibility decision.
+
+`identity_review` flags multiple ISINs, an ISIN shared with another ticker
+or a missing cutoff observation. The `review` column also records price
+mismatches. AFFLE had two ISINs and six BE sessions. ANGELONE appeared on
+13 dates and shared an ISIN with ANGELBRKG on the other 47. Those 47
+dates stay absent for ANGELONE.
+
+`identity_periods` contains a JSON list of observed ticker and ISIN pairs.
+Each entry gives the first and last dates and session count for a run of
+consecutive planned sessions. A gap starts a new run. Dates under another
+ticker are evidence for review and never contribute to coverage.
 
 The snapshot date is 30 November. The PDFs record creation on 1 December.
 We have no publication timestamp proving availability before evaluation.

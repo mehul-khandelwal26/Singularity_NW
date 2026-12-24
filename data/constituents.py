@@ -4,10 +4,12 @@ import argparse
 import csv
 import hashlib
 import io
+import json
 import zipfile
 from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pdfplumber
 
@@ -75,39 +77,64 @@ def read_snapshot(path):
     return members
 
 
-def audit(members, observations, sessions):
+def collect_history(members, observations, sessions):
     history = defaultdict(dict)
-    symbols = defaultdict(set)
+    # Keep other ticker spellings as evidence only, outside member coverage.
+    dates_by_isin = defaultdict(lambda: defaultdict(set))
     eq_days = set()
     for row in observations:
-        if row.date not in sessions:
+        if row.date not in sessions or not START <= row.date <= CUTOFF:
             raise ValueError(f"Unexpected observation on {row.date}")
         if row.series == "EQ":
             eq_days.add(row.date)
         if row.isin:
-            symbols[row.isin].add(row.ticker)
-        if row.ticker in members:
-            days = history[row.ticker]
-            if row.date in days:
-                raise ValueError(f"Ambiguous session: {row.ticker} {row.date}")
-            days[row.date] = row
+            dates_by_isin[row.isin][row.ticker].add(row.date)
+        if row.ticker not in members:
+            continue
+        days = history[row.ticker]
+        if row.date in days:
+            raise ValueError(f"Ambiguous session: {row.ticker} {row.date}")
+        if row.series not in {"EQ", "BE", "BZ"}:
+            raise ValueError(f"Unexpected series {row.series!r}: {row.ticker} {row.date}")
+        if not row.isin or not valid_isin(row.isin):
+            raise ValueError(f"Invalid identity: {row.ticker} {row.date}")
+        days[row.date] = row
 
     if eq_days != sessions:
         raise ValueError("Selection window has missing EQ sessions")
+    return history, dates_by_isin
 
+
+def identity_periods(identifiers, dates_by_isin, session_number):
+    """Keep each observed run separate, including a return after a gap."""
+    periods = []
+    for isin in identifiers:
+        for ticker, dates in dates_by_isin[isin].items():
+            previous = None
+            for day in sorted(dates):
+                position = session_number[day]
+                if previous is None or position != previous + 1:
+                    period = dict(ticker=ticker, isin=isin, first=day.isoformat(), sessions=0)
+                    periods.append(period)
+                period["last"] = day.isoformat()
+                period["sessions"] += 1
+                previous = position
+    periods.sort(key=lambda item: (item["first"], item["ticker"], item["isin"]))
+    return periods
+
+
+def audit(members, observations, sessions):
+    history, dates_by_isin = collect_history(members, observations, sessions)
+    session_number = {day: i for i, day in enumerate(sorted(sessions))}
     results = []
     cutoff_ids = set()
     for ticker, member in members.items():
         days = history[ticker]
         counts = Counter(row.series for row in days.values())
+        identifiers = {row.isin for row in days.values()}
+        periods = identity_periods(identifiers, dates_by_isin, session_number)
+        aliases = {period["ticker"] for period in periods if period["ticker"] != ticker}
         issues = []
-        identifiers = set()
-        aliases = set()
-        for row in days.values():
-            if not row.isin or not valid_isin(row.isin):
-                raise ValueError(f"Invalid identity: {ticker} {row.date}")
-            identifiers.add(row.isin)
-            aliases.update(symbols[row.isin] - {ticker})
         if len(identifiers) > 1:
             issues.append("ISIN change")
         if aliases:
@@ -123,11 +150,46 @@ def audit(members, observations, sessions):
             cutoff_ids.add(cutoff_id)
             if last.close is None or Decimal(str(last.close)) != member["close"]:
                 issues.append("close mismatch")
-        results.append(dict(member, cutoff_isin=cutoff_id, isins=" ".join(sorted(identifiers)),
-                            other_tickers=" ".join(sorted(aliases)), eq=counts["EQ"],
-                            be=counts["BE"], bz=counts["BZ"], absent=len(sessions) - len(days),
-                            review=", ".join(issues)))
+
+        results.append(dict(
+            member, cutoff_isin=cutoff_id, isins=" ".join(sorted(identifiers)),
+            other_tickers=" ".join(sorted(aliases)), eq=counts["EQ"], be=counts["BE"],
+            bz=counts["BZ"], absent=len(sessions) - len(days), review=", ".join(issues),
+            full_eq=counts["EQ"] == len(sessions),
+            identity_review=len(identifiers) > 1 or bool(aliases) or not cutoff_id,
+            identity_periods=json.dumps(periods),
+        ))
     return results
+
+
+def write_csv(output, results):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # Each writer owns a file in the destination directory. Close it before
+    # replacement on Windows and leave the last complete CSV intact on failure.
+    temporary = NamedTemporaryFile(mode="w", newline="", encoding="utf-8", delete=False,
+                                  dir=output.parent, prefix=output.stem, suffix=".tmp")
+    path = Path(temporary.name)
+    try:
+        with temporary:
+            writer = csv.DictWriter(temporary, fieldnames=results[0].keys())
+            writer.writeheader()
+            writer.writerows(results)
+        path.replace(output)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def print_summary(results):
+    full_eq = [row for row in results if row["full_eq"]]
+    flagged = sum(row["identity_review"] for row in full_eq)
+    print("Constituents:", len(results))
+    print("Full EQ coverage by ticker:", len(full_eq))
+    print("Full EQ coverage with identity flags:", flagged)
+    print("Full EQ coverage without identity flags:", len(full_eq) - flagged)
+    print("Publication date unverified. Review these findings before selection.")
+    for row in results:
+        if row["review"]:
+            print(row["ticker"], row["review"], row["other_tickers"])
 
 
 def main():
@@ -140,19 +202,8 @@ def main():
         raise ValueError("Expected 60 sessions ending on 30 November 2021")
     members = read_snapshot(args.archive)
     results = audit(members, tejhq.read_observations(START, CUTOFF), sessions)
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    temporary = OUTPUT.with_suffix(".tmp")
-    with temporary.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=results[0].keys())
-        writer.writeheader()
-        writer.writerows(results)
-    temporary.replace(OUTPUT)
-    print("Constituents:", len(results))
-    print("Full EQ history:", sum(row["eq"] == 60 for row in results))
-    print("Publication date unverified. Review these identities before selection.")
-    for row in results:
-        if row["review"]:
-            print(row["ticker"], row["review"], row["other_tickers"])
+    write_csv(OUTPUT, results)
+    print_summary(results)
     print(OUTPUT)
 
 
