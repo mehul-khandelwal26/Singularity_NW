@@ -29,7 +29,7 @@ and turnover for EQ, BE and BZ. Some other series in the original ZIPs
 are absent. We only select EQ observations, so a missing row alone
 cannot tell us why a security stopped appearing.
 
-## What matched on 24 December 2026
+## Exploratory comparison on 24 December 2026
 
 We checked the original ZIPs downloaded in our browser against the
 2021 and 2024 TejHQ files retrieved for this comparison. The figures below
@@ -65,13 +65,53 @@ The earliest observation was 21 December 2020 and the latest was
 calendar check for earlier gaps. Provider files can change. We did not
 record a pinned provider revision for this comparison.
 
-Next we'll read Parquet and NSE CSVs through separate importers that
-produce the same fields. We'll keep each source's dates and checksums
-separate. A Parquet row cannot mark a ZIP as verified in SQLite.
-We'll handle cleaning, eligibility, selection and split and bonus
-adjustments ourselves. We won't feed pre-adjusted prices into that step.
+Later that day we downloaded the seven unadjusted NSE files for 2020–2026
+from [TejHQ revision `376e581bdbc05aa7705e3724d6f83d112f3adce3`](https://huggingface.co/datasets/tejhq/indian-markets/tree/376e581bdbc05aa7705e3724d6f83d112f3adce3/nse).
+All seven matched the published sizes and SHA-256 checksums. Read-only
+inspection reproduced the selection and project window counts above.
+The 2026 file still ends on 30 October.
+
+We keep the files in `data/raw/tejhq/` and their URLs, revision, retrieval
+times, coverage and checksums in `source_manifest.json` there. This lets
+us repeat processing without downloading or changing the inputs.
+Only an original ZIP can count toward verified coverage in SQLite.
 
 See [data usage](../DATA_LICENSE.md) before obtaining or sharing data.
+
+## Common raw observations
+
+[`Observation`](observations.py) is an immutable named tuple. We can read
+one row at a time and keep decimal values from CSV and doubles from Parquet
+at their original precision. The fields are ordered as follows.
+
+| Fields | Meaning |
+|---|---|
+| `date` | Actual trading day as a Python date |
+| `ticker`, `series`, `isin` | Exchange symbol, trading series and security identifier as reported that day |
+| `open`, `high`, `low`, `close` | Unadjusted prices in INR, using the official close |
+| `volume` | Whole units traded |
+| `turnover` | Total traded value in INR |
+| `source` | `NSE` or `TejHQ` |
+
+Pass rows to `validate_observations` in trading date order within each
+source. Include all batches for a day in the same call. The validator
+keeps one day of identities per source and stops at the first error.
+It rejects dates going backwards because the earlier day's duplicate
+checks have already been cleared.
+
+The stream and ZIP reader check ticker and series and flag unexpected
+EQ capitalization. For EQ they check ISIN structure and check digit,
+unique tickers and one ticker per ISIN per source and day. The same
+observation from both sources remains available for comparison. All six
+financial values must be present and finite. Prices must be positive,
+with open and close inside the inclusive low–high range. Volume must be
+whole and nonnegative. Turnover must be nonnegative. Zero volume is allowed.
+
+The ZIP reader still validates archives directly. Reading Parquet and
+mapping both formats into observations are upcoming steps. The planned
+`prices.csv` contains only eligible EQ rows with
+`date,ticker,open,high,low,close,volume`. We keep identity, turnover and
+source for selection and audit outside that export.
 
 ## Setup and offline tests
 
@@ -205,4 +245,4 @@ Git ignores `data/raw/`, `data/prices.csv` and `data/universe.csv`.
 Keep original reports and local paths private. See [edge cases](EDGE_CASES.md)
 for remaining work and [the validation log](../VALIDATION.md) for independent checks.
 
-Codex assisted with the downloader, automated tests and documentation.
+Codex assisted with the downloader, shared validation, tests and documentation.

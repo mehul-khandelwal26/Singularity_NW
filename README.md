@@ -18,7 +18,8 @@ You can run the offline tests without market data.
 
 We chose TejHQ's unadjusted yearly files for historical coverage after
 comparing three dates with the original NSE reports. We've tested those
-files separately. The Parquet importer, common price format, stock selection,
+files separately. We've defined a common raw observation format and
+shared EQ checks. The Parquet importer, stock selection,
 cleaning, corporate-action adjustments and backtester are still ahead.
 
 - [Run the downloader and see the source comparison](data/README.md)

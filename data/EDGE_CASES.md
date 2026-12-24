@@ -1,7 +1,7 @@
 # Data pipeline edge cases
 
 We checked three original NSE ZIPs and compared their EQ rows with the
-unadjusted TejHQ files. The [comparison](README.md#what-matched-on-24-december-2026)
+unadjusted TejHQ files. The [comparison](README.md#exploratory-comparison-on-24-december-2026)
 covers two legacy reports and one UDiFF report. Independent validation is pending.
 
 The planned dataset covers 60 securities, 20 each from the large-, mid-
@@ -37,6 +37,9 @@ Tests cover [calendar rules](tests/test_calendar.py), [source routing](tests/tes
 
 ## Security history and row quality
 
+[Synthetic observation tests](tests/test_observations.py) cover the shared
+checks in D03 and D08–D11. Independent validation is pending.
+
 [Archive tests](tests/test_validator.py) cover the current daily checks.
 Cross-date mapping and stock-level gap analysis are planned.
 
@@ -47,8 +50,8 @@ Cross-date mapping and stock-level gap analysis are planned.
 | D03 | A security moves between EQ and BE or another series. | Partial. Preserve all series and flag unexpected EQ capitalization. Track both directions of transitions by date and export only eligible EQ rows later. |
 | D05 | A security is missing from an otherwise valid report. | Planned. Check listing, suspension, delisting, series, trading activity and source coverage. Keep unexplained gaps open. Never invent or forward-fill prices or volumes. |
 | D08 | Tickers change or get reused, and ISINs can change. | Partial. Check EQ ISIN structure and check digit. Flag shared identifiers within a day. Historical mapping requires dated evidence. Treat similar names as candidates and retain conflicting matches for review. |
-| D09 | Duplicates or overlapping inputs could double-count observations. | Partial. Repeated EQ symbols hold the report for review. Later compare identical records with an audit trail and isolate conflicting observations before export. |
-| D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Partial. Check required headers, dates, symbols and series. EQ prices must be positive and volume a non-negative integer. Verify units and non-EQ field conventions with originals. |
+| D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. Cross-source matches are allowed. Comparison and conflict quarantine are planned. |
+| D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
 | D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Partial. Open and close must lie within the daily range. Zero volume alone is allowed. Review zero volume and moves of ±20% or more against actions and gaps before drawing conclusions. Cross-day flags are planned. |
 | D18 | A calendar year may contain fewer than 252 usable sessions. | Planned. Count eligible observations per security and indicator, report gaps and delay eligibility until the lookback is available. |
 | D21 | Missing observations could imply an impossible simulated trade. | Planned. Expose eligibility and gap reasons separately. Define valuation and execution rules for unavailable or illiquid securities before backtesting. |

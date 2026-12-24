@@ -3,7 +3,6 @@
 import csv
 import hashlib
 import io
-import re
 import zipfile
 import zlib
 from dataclasses import dataclass
@@ -11,6 +10,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from ..observations import DailyEquities, InvalidReport, check_financial_values, valid_isin
 from .sources import MONTHS, SWITCH, archive_url
 
 MAX_BYTES = 32 * 1024 * 1024
@@ -20,38 +20,12 @@ FIELDS = {
 }
 
 
-class InvalidReport(ValueError):
-    def __init__(self, status, detail):
-        super().__init__(detail)
-        self.status = status
-
-
 @dataclass(frozen=True)
 class Report:
     schema: str
     rows: int
     equities: int
     checksum: str
-
-
-def valid_isin(isin):
-    """Check ISO 6166 structure and check digit, without assuming an issuer country."""
-    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
-        return False
-    # Base 36 maps A to 10 through Z to 35 and leaves digits unchanged.
-    parts = []
-    for character in isin:
-        parts.append(str(int(character, 36)))
-    digits = "".join(parts)
-
-    total = 0
-    for index, digit in enumerate(reversed(digits)):
-        value = int(digit)
-        # Leave the check digit alone and double every second digit from the right.
-        if index % 2 == 1:
-            value *= 2
-        total += value // 10 + value % 10
-    return total % 10 == 0
 
 
 def detect_schema(header):
@@ -76,9 +50,7 @@ def check_eq_values(values, line_number):
             raise InvalidReport("ROW_ERROR", f"Invalid numeric field at row {line_number}")
 
     opening, high, low, close, volume, turnover = map(Decimal, values)
-    prices_in_range = 0 < low <= opening <= high and low <= close <= high
-    if not prices_in_range or volume != int(volume) or turnover < 0:
-        raise InvalidReport("ROW_ERROR", f"Invalid EQ values at row {line_number}")
+    check_financial_values(opening, high, low, close, volume, turnover, line_number)
 
 
 def check_table(stream, day, minimum):
@@ -91,8 +63,7 @@ def check_table(stream, day, minimum):
     if schema == "legacy":
         expected = f"{day.day:02}-{MONTHS[day.month - 1]}-{day.year}"
 
-    equities = set()
-    identifiers = {}
+    equities = DailyEquities()
     count = 0
     for row in reader:
         if not row:
@@ -104,30 +75,15 @@ def check_table(stream, day, minimum):
         stamp, symbol, series, isin = fields[:4]
         if stamp.upper() != expected:
             raise InvalidReport("DATE_MISMATCH", f"Row {reader.line_num} has date {stamp[:30]}")
-        if not symbol or not series:
-            raise InvalidReport("ROW_ERROR", f"Missing identity at row {reader.line_num}")
-        if series != "EQ" and series.upper() == "EQ":
-            raise InvalidReport("SERIES_REVIEW", f"Unexpected series {series} at row {reader.line_num}")
-        if series != "EQ":
-            continue
-        if symbol in equities:
-            raise InvalidReport("ROW_ERROR", f"Repeated EQ symbol {symbol} at row {reader.line_num}")
-        if not valid_isin(isin):
-            raise InvalidReport("IDENTITY_REVIEW", f"Missing or invalid EQ ISIN at row {reader.line_num}")
-        if isin in identifiers:
-            raise InvalidReport("IDENTITY_REVIEW",
-                                f"EQ ISIN {isin} shared by {identifiers[isin]} and {symbol} "
-                                f"at row {reader.line_num}")
-        identifiers[isin] = symbol
-        equities.add(symbol)
-        check_eq_values(fields[4:], reader.line_num)
+        if equities.check_identity(symbol, series, isin, reader.line_num):
+            check_eq_values(fields[4:], reader.line_num)
 
     expected_schema = "legacy" if day < SWITCH else "udiff"
     if schema != expected_schema:
         raise InvalidReport("SCHEMA_REVIEW", f"{day} expected {expected_schema}, detected {schema}")
-    if len(equities) < minimum:
-        raise InvalidReport("LOW_COVERAGE", f"Only {len(equities)} distinct EQ symbols")
-    return schema, count, len(equities)
+    if len(equities.symbols) < minimum:
+        raise InvalidReport("LOW_COVERAGE", f"Only {len(equities.symbols)} distinct EQ symbols")
+    return schema, count, len(equities.symbols)
 
 
 def expected_member(archive, expected):
