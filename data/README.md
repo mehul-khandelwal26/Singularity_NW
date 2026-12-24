@@ -354,3 +354,31 @@ Keep original reports and local paths private. See [edge cases](EDGE_CASES.md)
 for remaining work and [the validation log](../VALIDATION.md) for independent checks.
 
 Codex assisted with the downloader, readers, validation, comparison, tests and documentation.
+
+## November 2021 index snapshot
+
+Keep the original monthly ZIP under `data/raw/`. From the repository root,
+install the updated requirements and run the audit.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r data/requirements.txt
+.\.venv\Scripts\python.exe -m data.constituents data/raw/indices_dataNov2021.zip
+```
+
+The reader checks the three PDF hashes, page headings and member counts
+before comparing the 500 historical tickers with TejHQ. The column positions
+are specific to these November reports. A replacement needs a layout review.
+
+Open `data/processed/constituents_20211130.csv` locally. The close and
+index cap come from the PDF. The cutoff ISIN comes from the matching
+30 November ticker in TejHQ. All 500 closing prices matched. A price
+match alone cannot establish continuity across a rename or split.
+
+The EQ, BE and BZ counts use the exact historical ticker. An absent day
+means no row under that spelling. For example, ANGELONE shares an ISIN
+with ANGELBRKG. We keep those histories separate pending review.
+AFFLE, CESC, IRCTC and KPRMILL each have two ISINs in the window.
+
+The snapshot date is 30 November. The PDFs record creation on 1 December.
+We have no publication timestamp proving availability before evaluation.
+Resolve this and the identity flags before freezing the 60 stocks.
