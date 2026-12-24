@@ -76,7 +76,7 @@ def verify_file(source, entry):
     source.seek(0)
 
 
-def selected_rows(source, year, start, end):
+def selected_rows(source, year, start, end, days=None):
     parquet = pq.ParquetFile(source)
     schema = parquet.schema_arrow
     for name, expected in COLUMNS.items():
@@ -98,16 +98,19 @@ def selected_rows(source, year, start, end):
 
     # Dates restart for different securities. Sort across all row groups
     # before splitting into batches, so a day's identities stay together.
-    if start > bounds["min"] or end < bounds["max"]:
+    if days is not None:
+        selected = pc.is_in(dates, value_set=pa.array(sorted(days), type=pa.date32()))
+        table = table.filter(selected)
+    elif start > bounds["min"] or end < bounds["max"]:
         selected = pc.and_(pc.greater_equal(dates, start), pc.less_equal(dates, end))
         table = table.filter(selected)
     return table.sort_by("date")
 
 
-def _year_rows(path, entry, year, start, end):
+def _year_rows(path, entry, year, start, end, days):
     with path.open("rb") as source:
         verify_file(source, entry)
-        table = selected_rows(source, year, start, end)
+        table = selected_rows(source, year, start, end, days)
 
     for batch in table.to_batches(max_chunksize=BATCH_SIZE):
         columns = [column.to_pylist() for column in batch.columns]
@@ -116,17 +119,22 @@ def _year_rows(path, entry, year, start, end):
 
 
 def read_observations(start: date, end: date, *, root: Path = ROOT,
-                      eq_only: bool = False) -> Iterator[Observation]:
-    """Yield checked rows inclusively. Exhaust the stream to validate the whole range."""
+                      eq_only: bool = False, days: set[date] | None = None) -> Iterator[Observation]:
+    """Check the inclusive range, optionally restricted to specific trading dates."""
     if end < start:
         raise ValueError("End date precedes start date")
     entries = load_manifest(root)
-    for year in range(start.year, end.year + 1):
+    years = range(start.year, end.year + 1)
+    if days is not None:
+        if any(day < start or day > end for day in days):
+            raise ValueError("Selected date outside the requested range")
+        years = sorted({day.year for day in days})
+    for year in years:
         path = root / f"nse_{year}.parquet"
         if path.name not in entries:
             raise ValueError(f"{path.name}: missing entry in source_manifest.json")
         try:
-            rows = _year_rows(path, entries[path.name], year, start, end)
+            rows = _year_rows(path, entries[path.name], year, start, end, days)
             for row in validated_observations(rows):
                 if not eq_only or row.series == "EQ":
                     yield row

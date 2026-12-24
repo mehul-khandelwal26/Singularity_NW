@@ -76,11 +76,16 @@ splits and bonuses and exclude cash dividends.
 
 ## Selection, comparison and publication
 
-| ID | Risk | Planned handling |
+| ID | Risk | Handling and limits |
 | --- | --- | --- |
 | D17 | Using later information can introduce survivorship or look-ahead bias. | Record the 30 November 2021 constituent snapshot separately from publication evidence. Check availability before evaluation. Escalate late, missing or uncertain evidence to the team. Never replace a member based on later performance or disappearance. |
-| D19 | A second source may disagree with NSE. | All 5,252 EQ rows matched on three dates. Track Parquet coverage separately from verified ZIPs. Compare at least 20 reproducibly sampled observations by security, date and adjustment basis. Record tolerances, both values, explanations and unresolved differences. |
+| D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. All 5,252 rows matched on three dates. Broader sampling and independent review remain open. |
 | D25 | An interrupted build could leave inconsistent prices and metadata. | Build and check schema, counts, uniqueness and coverage in a temporary location. Publish a complete version together. Test interruption before and during publication and keep the previous verified version available. |
+
+[Reader tests](tests/test_reader.py) cover both NSE schemas, official close
+and non-EQ handling (D03, D07). [Comparison tests](tests/test_compare.py)
+cover duplicate and conflicting identities, missing rows, numerical
+precision and unresolved cache decisions (D08, D09, D19, D24).
 
 ## Reviewing changes
 

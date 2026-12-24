@@ -49,11 +49,13 @@ def check_eq_values(values, line_number):
         if len(field) > 40 or not field.replace(".", "", 1).isdecimal():
             raise InvalidReport("ROW_ERROR", f"Invalid numeric field at row {line_number}")
 
-    opening, high, low, close, volume, turnover = map(Decimal, values)
+    numbers = tuple(map(Decimal, values))
+    opening, high, low, close, volume, turnover = numbers
     check_financial_values(opening, high, low, close, volume, turnover, line_number)
+    return numbers
 
 
-def check_table(stream, day, minimum):
+def check_table(stream, day, minimum, collect=None):
     reader = csv.reader(stream, strict=True)
     header = [name.strip() for name in next(reader, [])]
     schema = detect_schema(header)
@@ -75,8 +77,11 @@ def check_table(stream, day, minimum):
         stamp, symbol, series, isin = fields[:4]
         if stamp.upper() != expected:
             raise InvalidReport("DATE_MISMATCH", f"Row {reader.line_num} has date {stamp[:30]}")
+        numbers = None
         if equities.check_identity(symbol, series, isin, reader.line_num):
-            check_eq_values(fields[4:], reader.line_num)
+            numbers = check_eq_values(fields[4:], reader.line_num)
+        if collect is not None:
+            collect(fields, numbers)
 
     expected_schema = "legacy" if day < SWITCH else "udiff"
     if schema != expected_schema:
@@ -98,23 +103,30 @@ def expected_member(archive, expected):
     return member
 
 
-def validate(path: Path, day: date, minimum=1000) -> Report:
+def check_archive(source, expected, day, minimum, collect):
+    with zipfile.ZipFile(source) as archive:
+        csv_file = expected_member(archive, expected)
+        with archive.open(csv_file) as member:
+            with io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as stream:
+                return check_table(stream, day, minimum, collect)
+
+
+def validate(path: Path, day: date, minimum=1000, *, collect=None) -> Report:
+    """Collect provisional rows only. The archive is verified when this returns."""
     if minimum < 1:
         raise ValueError("Minimum coverage must be positive")
     if not 0 < path.stat().st_size <= MAX_BYTES:
         raise InvalidReport("CORRUPT_RESPONSE", "Empty or oversized archive")
     expected = archive_url(day).split("/")[-1].removesuffix(".zip")
     try:
-        with zipfile.ZipFile(path) as archive:
-            csv_file = expected_member(archive, expected)
-            with archive.open(csv_file) as member:
-                with io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as stream:
-                    schema, rows, equities = check_table(stream, day, minimum)
+        # Hash the same open file we parsed, even if the path is replaced.
+        with path.open("rb") as source:
+            schema, rows, equities = check_archive(source, expected, day, minimum, collect)
+            source.seek(0)
+            checksum = hashlib.file_digest(source, "sha256").hexdigest()
     except InvalidReport:
         raise
     except (zipfile.BadZipFile, csv.Error, UnicodeError, RuntimeError, EOFError,
             zlib.error, InvalidOperation, IndexError, ValueError) as exc:
         raise InvalidReport("CORRUPT_RESPONSE", str(exc)) from exc
-    with path.open("rb") as source:
-        checksum = hashlib.file_digest(source, "sha256").hexdigest()
     return Report(schema, rows, equities, checksum)

@@ -17,8 +17,7 @@ from .sources import archive_url
 from .validator import InvalidReport, MAX_BYTES, validate
 
 
-@contextmanager
-def open_cache(root: Path):
+def cache_root(root: Path) -> Path:
     root = root.resolve()
     if os.name == "nt" and not str(root).startswith("\\\\?\\"):
         # Full checksums and archive names can exceed the legacy MAX_PATH.
@@ -26,6 +25,12 @@ def open_cache(root: Path):
         if location.startswith("\\\\"):
             location = "UNC\\" + location[2:]
         root = Path("\\\\?\\" + location)
+    return root
+
+
+@contextmanager
+def open_cache(root: Path):
+    root = cache_root(root)
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(root / "writer.lock", timeout=0):
         db = sqlite3.connect(root / "manifest.sqlite3")

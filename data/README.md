@@ -33,7 +33,7 @@ cannot tell us why a security stopped appearing.
 
 We checked the original ZIPs downloaded in our browser against the
 2021 and 2024 TejHQ files retrieved for this comparison. The figures below
-come from a separate analysis. The two readers don't compare sources automatically.
+come from the initial exploratory analysis, before we added `data.compare`.
 
 | Session | NSE format | All NSE rows | NSE EQ | TejHQ EQ | Unmatched EQ rows | Different values |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -41,13 +41,9 @@ come from a separate analysis. The two readers don't compare sources automatical
 | 30 Nov 2021, selection cutoff | Legacy | 2,140 | 1,675 | 1,675 | 0 | 0 |
 | 8 Jul 2024, format change | UDiFF | 2,815 | 1,909 | 1,909 | 0 | 0 |
 
-To repeat the check, use the raw `nse/year=YYYY/nse_YYYY.parquet`
-files. Filter each source to EQ for the same date, check uniqueness,
-then join on date, symbol and ISIN, keeping unmatched rows from both
-sides. Compare open, high, low, close, volume and traded value in rupees
-(`turnover` in TejHQ). All 31,512 values across 5,252 matched rows
-agreed exactly. We also checked that turnover divided by volume fell
-between the day's low and high for each sampled EQ row.
+All 31,512 values across 5,252 matched rows agreed exactly. The exploratory
+analysis also checked that turnover divided by volume fell between the day's
+low and high. That extra check is outside the six-field comparison below.
 
 TejHQ derives these prices from exchange reports. This comparison checks
 that the sampled data survived conversion. The remaining 58 selection
@@ -107,8 +103,7 @@ financial values must be present and finite. Prices must be positive,
 with open and close inside the inclusive low–high range. Volume must be
 whole and nonnegative. Turnover must be nonnegative. Zero volume is allowed.
 
-The TejHQ reader produces these observations. The ZIP reader still
-validates archives directly. We'll map NSE rows separately. The planned
+Both the TejHQ and NSE readers produce these observations. The planned
 `prices.csv` contains only eligible EQ rows with
 `date,ticker,open,high,low,close,volume`. We keep identity, turnover and
 source for selection and audit outside that export.
@@ -178,6 +173,64 @@ On the pinned files, the pilot matched all 60 planned dates with
 3,144,272 rows across 1,453 dates, including 2,796,382 EQ rows.
 The last observation was 30 October 2026. We still need coverage
 through 18 December.
+
+## Read an NSE ZIP and compare sources
+
+For one original report, pass its path and expected trading day to the
+[NSE reader](bhavcopy/reader.py). It checks the whole ZIP before returning
+the report and the day's rows. No CSV is extracted to disk.
+
+```python
+from datetime import date
+from pathlib import Path
+from data.bhavcopy.reader import read_observations
+
+path = Path("data/raw/inbox/cm30NOV2021bhav.csv.zip")
+report, equities = read_observations(path, date(2021, 11, 30), eq_only=True)
+```
+
+Omit `eq_only=True` to include other series. Their financial fields are
+outside the EQ checks. Blank or unparseable amounts and non-integral
+quantities become `None` in those rows. The original ZIP stays intact.
+
+Run [the comparison](compare.py) for one day or repeat `--date`. Each
+requested TejHQ year is verified and read once. Only the selected dates
+go through financial validation.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.compare --date 2021-11-04 --date 2021-11-30 --date 2024-07-08
+.\.venv\Scripts\python.exe -m data.compare --date 2024-07-08 --archive data/raw/inbox/BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip
+```
+
+The command reads SQLite in read-only mode and verifies the accepted
+archive against its recorded SHA-256. A pending revision, unresolved
+review or damaged accepted copy blocks comparison for that date. Without
+an accepted version, it validates the matching inbox ZIP or a single
+explicit `--archive`. Direct checks neither publish a cache entry nor
+require a calendar. The downloader's calendar rules still apply to imports.
+
+Each side must have unique EQ tickers and ISINs for the requested date.
+We match on date, historical ticker, series and ISIN. A pair sharing
+only the ticker or only the ISIN is an identity conflict. We count each
+such pair once and exclude its rows from the NSE-only and TejHQ-only
+counts. Those two counts cover rows with no counterpart on the other side.
+
+For exact matches we compare open, high, low, official close, volume and
+turnover in INR. Volume uses integer equality. We compare NSE decimals
+with `Decimal(str(value))` for TejHQ doubles, using the shortest decimal
+text that round-trips to the stored double. We apply no rounding or
+tolerance. Differences show both values and NSE minus TejHQ. The command
+never chooses a replacement.
+
+Exit code 0 means every requested date matched. Code 1 means a discrepancy
+or no matches. Code 2 means an input was unavailable, invalid or under
+review. Counts from completed dates can still appear after an input failure.
+
+The command reproduced the exploratory table using the two accepted
+November ZIPs and the July inbox ZIP against the pinned files. It checked
+10,008, 10,050 and 11,454 values respectively. All 5,252 EQ identities
+matched with zero missing rows, identity conflicts or financial differences.
+These results cover just the three samples.
 
 ## Plan, import and verify NSE ZIPs
 
@@ -295,4 +348,4 @@ Git ignores `data/raw/`, `data/prices.csv` and `data/universe.csv`.
 Keep original reports and local paths private. See [edge cases](EDGE_CASES.md)
 for remaining work and [the validation log](../VALIDATION.md) for independent checks.
 
-Codex assisted with the downloader, Parquet reader, shared validation, tests and documentation.
+Codex assisted with the downloader, readers, validation, comparison, tests and documentation.
