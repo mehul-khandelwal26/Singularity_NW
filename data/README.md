@@ -422,8 +422,13 @@ identity on either side stop the run.
 
 For AFFLE, CESC, IRCTC and KPRMILL the split took effect one trading
 session before TejHQ first showed the new ISIN. The source links document
-the events. The raw rows establish the observed identity dates. Keep
-those histories separate until the old and new ISINs are verified together.
+the events. The raw rows establish the observed identity dates. The
+[CESC exchange notice](https://www.msei.in/SX-Content/Circulars/2021/September/Circular-10876.pdf)
+pairs INE486A01013 and INE486A01021. It specifies 20 September for the
+change and says the new ISIN applies to trades from the 17 September
+ex-date. TejHQ still shows the old ISIN on 17 September. The linked
+history preserves that row and uses the new ISIN from 20 September.
+AFFLE, IRCTC and KPRMILL still need evidence pairing their identifiers.
 The next-session check uses trading days and applies only to these four
 events. The KPRMILL ex-date still uses a secondary source.
 
@@ -434,11 +439,35 @@ predecessor when both ticker and ISIN differ.
 
 `history_complete` means every planned date has a row in EQ, BE or BZ.
 Check `status` separately. The pinned data has 495 unchanged histories,
-one verified rename and four splits under review. All four have complete
-date coverage, but their linked EQ, BE and BZ counts stay blank and the
+one verified rename, one verified split and three splits under review.
+The three have complete date coverage, but their linked EQ, BE and BZ
+counts stay blank and the
 reader excludes them from resolved histories. A zero series count means
 a resolved history had no rows in that series.
 
 This check covers only 2 September through 30 November 2021. It makes
 no price adjustments or eligibility decisions. The report does not
 establish when the index snapshot was published.
+
+## Median daily traded value
+
+From the repository root, run the following after verifying the 2021 file.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.liquidity data/raw/indices_dataNov2021.zip
+```
+
+The command repeats the identity checks in memory. It writes one row per
+snapshot ticker to `data/processed/liquidity_20211130.csv`. The median uses
+unadjusted daily EQ turnover in rupees from 2 September through 30 November.
+For an even count we average the middle two values. An observed zero counts.
+BE and BZ days do not contribute. We never fill a missing day with zero.
+
+Review cases have blank counts and medians. A resolved ticker with no EQ
+days has a count of zero and a blank median. The calculation rejects
+duplicate, missing or unexpected dates in a resolved history.
+
+The pinned snapshot yielded 496 medians across 497 resolved histories.
+JSWENERGY had 60 BE days. The counts with at least 60, 57 and 54 EQ
+sessions were 478, 478 and 482 respectively. These are comparisons only.
+This step does not rank stocks or freeze the universe.

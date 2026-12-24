@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from data.identity import CHANGES, CUTOFF, resolve
+from data.identity import CHANGES, CUTOFF, check_event, resolve
 from data.observations import Observation
 
 BEFORE = date(2021, 11, 10)
@@ -52,7 +52,7 @@ def test_third_alias_requires_review():
     assert report[0]["status"] == "review"
 
 
-@pytest.mark.parametrize("ticker", ["CESC", "IRCTC", "AFFLE", "KPRMILL"])
+@pytest.mark.parametrize("ticker", ["IRCTC", "AFFLE", "KPRMILL"])
 def test_split_dates_are_distinct_and_history_is_held(ticker):
     change = CHANGES[ticker]
     member = {ticker: {"ticker": ticker, "close": Decimal(10)}}
@@ -129,7 +129,7 @@ def test_split_effective_date_cannot_be_identity_date(monkeypatch, ticker):
         resolve(member, rows, {row.date for row in rows})
 
 
-def test_split_cannot_skip_a_trading_session_or_be_approved(monkeypatch):
+def test_cesc_requires_exact_evidence_and_consecutive_sessions(monkeypatch):
     change = CHANGES["CESC"]
     member = {"CESC": {"ticker": "CESC", "close": Decimal(10)}}
     first = OLD._replace(ticker="CESC", date=date(2021, 9, 16), isin=change.old_isin)
@@ -140,9 +140,66 @@ def test_split_cannot_skip_a_trading_session_or_be_approved(monkeypatch):
     monkeypatch.setitem(CHANGES, "CESC", change._replace(effective=first.date))
     with pytest.raises(ValueError, match="split date relationship"):
         resolve(member, rows, days)
-    monkeypatch.setitem(CHANGES, "CESC", change._replace(approved=True))
+    monkeypatch.setitem(CHANGES, "CESC", change)
+    histories, report = resolve(member, rows, days)
+    assert histories["CESC"] == rows
+    assert report[0]["status"] == "verified split"
+    assert report[0]["effective"] == date(2021, 9, 17)
+    assert report[0]["first_new_identity"] == date(2021, 9, 20)
+    assert report[0]["old_isin"] == "INE486A01013"
+    assert report[0]["cutoff_isin"] == "INE486A01021"
+    assert "10876" in report[0]["identity_source"]
+    monkeypatch.setitem(CHANGES, "CESC", change._replace(old_isin="INE002A01018"))
     with pytest.raises(ValueError, match="Invalid split configuration"):
         resolve(member, rows, days)
+
+
+@pytest.mark.parametrize("ticker", ["AFFLE", "IRCTC", "KPRMILL"])
+def test_split_approval_alone_cannot_bypass_evidence(ticker):
+    change = CHANGES[ticker]._replace(approved=True)
+    days = {change.effective, change.first_new_identity, CUTOFF}
+    with pytest.raises(ValueError, match="Invalid split configuration"):
+        check_event(ticker, change, days)
+
+
+@pytest.mark.parametrize("updates", [
+    {"identity_source": ""}, {"identity_source": "other"}, {"approved": 1},
+])
+def test_unverified_cesc_configuration_rejected(updates):
+    change = CHANGES["CESC"]._replace(**updates)
+    days = {change.effective, change.first_new_identity, CUTOFF}
+    with pytest.raises(ValueError, match="Invalid split configuration"):
+        check_event("CESC", change, days)
+
+
+def test_missing_pairing_reference_blocks_cesc(monkeypatch):
+    change = CHANGES["CESC"]
+    monkeypatch.setattr("data.identity.CESC_EVIDENCE", "")
+    with pytest.raises(ValueError, match="ISIN evidence"):
+        check_event("CESC", change, {change.effective, change.first_new_identity, CUTOFF})
+
+
+@pytest.mark.parametrize("issue", ["alias", "close", "early ISIN"])
+def test_cesc_requires_clean_history(issue):
+    change = CHANGES["CESC"]
+    member = {"CESC": {"ticker": "CESC", "close": Decimal(10)}}
+    old = OLD._replace(ticker="CESC", date=change.effective, isin=change.old_isin)
+    new = old._replace(date=change.first_new_identity, isin=change.new_isin)
+    rows = [old, new, new._replace(date=CUTOFF)]
+    days = {row.date for row in rows}
+    if issue == "early ISIN":
+        rows[0] = old._replace(isin=change.new_isin)
+        with pytest.raises(ValueError, match="Unexpected identity"):
+            resolve(member, rows, days)
+        return
+    if issue == "alias":
+        rows.append(old._replace(ticker="OTHER", series="BE"))
+    else:
+        rows[-1] = rows[-1]._replace(close=11)
+    histories, report = resolve(member, rows, days)
+    assert not histories
+    assert report[0]["status"] == "review"
+    assert report[0]["linked_eq"] is None
 
 
 def test_unknown_ticker_and_isin_change_leaves_gap():

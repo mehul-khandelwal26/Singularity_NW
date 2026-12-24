@@ -22,9 +22,16 @@ class Change(NamedTuple):
     source: str
     kind: str
     approved: bool = False
+    identity_source: str = ""
 
 
-# Dates and identifiers describe this pinned snapshot. Only the rename is approved.
+# MSE/LIST/10876/2021 explicitly pairs these identifiers.
+CESC_EVIDENCE = "https://www.msei.in/SX-Content/Circulars/2021/September/Circular-10876.pdf"
+CESC_SPLIT = Change("CESC", "INE486A01013", "INE486A01021",
+                   date(2021, 9, 17), date(2021, 9, 20),
+                   "https://www.nseindia.in/companies-listing/corporate-filings-actions?symbol=CESC&tabIndex=equity",
+                   kind="split", approved=True, identity_source=CESC_EVIDENCE)
+
 CHANGES = {
     "ANGELONE": Change("ANGELBRKG", "INE732I01013", "INE732I01013",
                        date(2021, 11, 11), date(2021, 11, 11),
@@ -34,10 +41,7 @@ CHANGES = {
                     date(2021, 10, 7), date(2021, 10, 8),
                     "https://www.steelcitynettrade.com/Circulars/Face%20Value%20Split%20%E2%80%93%20Affle%20%28India%29%20Limited%20%28AFFLE%29.pdf",
                     kind="split"),
-    "CESC": Change("CESC", "INE486A01013", "INE486A01021",
-                   date(2021, 9, 17), date(2021, 9, 20),
-                   "https://www.nseindia.in/companies-listing/corporate-filings-actions?symbol=CESC&tabIndex=equity",
-                   kind="split"),
+    "CESC": CESC_SPLIT,
     "IRCTC": Change("IRCTC", "INE335Y01012", "INE335Y01020",
                     date(2021, 10, 28), date(2021, 10, 29),
                     "https://archives.nseindia.com/content/circulars/FAOP49906.pdf",
@@ -61,7 +65,7 @@ def check_event(ticker, change, sessions):
         if change.effective != change.first_new_identity:
             raise ValueError(f"Rename effective date disagrees with identity date: {ticker}")
     elif change.kind == "split":
-        if change.approved or change.old_ticker != ticker or change.old_isin == change.new_isin:
+        if change.old_ticker != ticker or change.old_isin == change.new_isin:
             raise ValueError(f"Invalid split configuration: {ticker}")
         # These four pinned reports show the new ISIN one session later.
         # This is a check on this snapshot, not a general rule for splits.
@@ -70,6 +74,10 @@ def check_event(ticker, change, sessions):
         observed_position = ordered.index(change.first_new_identity)
         if observed_position != effective_position + 1:
             raise ValueError(f"Unexpected split date relationship: {ticker}")
+        if change.approved and (change.approved is not True or change != CESC_SPLIT):
+            raise ValueError(f"Invalid split configuration: {ticker}")
+        if change.approved and (not change.identity_source or change.identity_source != CESC_EVIDENCE):
+            raise ValueError(f"Missing or inconsistent ISIN evidence: {ticker}")
     else:
         raise ValueError(f"Unknown event type: {ticker}")
 
@@ -116,6 +124,8 @@ def history_status(check, change, missing):
     if missing:
         return "review"
     if change:
+        if change.approved is True and change == CESC_SPLIT and check["review"] == "ISIN change":
+            return "verified split"
         if (change.kind == "rename" and change.approved is True
                 and check["review"] == "shared ISIN"
                 and check["other_tickers"] == change.old_ticker):
@@ -147,13 +157,15 @@ def resolve(members, observations, sessions):
             raw_eq=check["eq"], linked_eq=None, linked_be=None, linked_bz=None,
             cutoff_isin=check["cutoff_isin"], old_ticker="", old_isin="",
             effective="", first_new_identity="", source="", event_type="",
-            raw_absent=check["absent"], linked_absent=len(missing), history_complete=not missing,
+            identity_source="", raw_absent=check["absent"], linked_absent=len(missing),
+            history_complete=not missing,
             missing_sessions=" ".join(day.isoformat() for day in missing),
         )
         if change:
             entry.update(old_ticker=change.old_ticker, old_isin=change.old_isin,
                          effective=change.effective, first_new_identity=change.first_new_identity,
-                         source=change.source, event_type=change.kind)
+                         source=change.source, event_type=change.kind,
+                         identity_source=change.identity_source)
         if status != "review":
             histories[ticker] = sorted(history, key=lambda row: row.date)
             counts = Counter(row.series for row in history)
@@ -162,18 +174,27 @@ def resolve(members, observations, sessions):
     return histories, report
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
-    args = parser.parse_args()
+def selection_sessions():
     plan = calendar(START, CUTOFF, tejhq.CALENDAR)
     sessions = {day for day, (kind, _) in plan.items() if kind != "closed"}
     if len(sessions) != 60 or CUTOFF not in sessions:
         raise ValueError("Invalid selection window")
-    members = read_snapshot(args.archive)
+    return sessions
+
+
+def snapshot_histories(archive):
+    sessions = selection_sessions()
+    members = read_snapshot(archive)
     if not CHANGES.keys() <= members.keys():
         raise ValueError("Expected historical constituent missing")
-    histories, report = resolve(members, tejhq.read_observations(START, CUTOFF), sessions)
+    return resolve(members, tejhq.read_observations(START, CUTOFF), sessions)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    args = parser.parse_args()
+    histories, report = snapshot_histories(args.archive)
     write_csv(OUTPUT, report)
     print("Identity status:", dict(Counter(row["status"] for row in report)))
     print("Resolved histories:", len(histories))
@@ -182,7 +203,7 @@ def main():
             print(row["ticker"], "review", row["audit_flags"])
             if row["missing_sessions"]:
                 print("Missing sessions:", row["missing_sessions"])
-        elif row["status"] == "verified rename":
+        elif row["status"] != "unchanged":
             print(row["ticker"], row["status"], "linked EQ:", row["linked_eq"])
     print(OUTPUT)
 
