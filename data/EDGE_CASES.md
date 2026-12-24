@@ -35,6 +35,11 @@ Tests cover [calendar rules](tests/test_calendar.py), [source routing](tests/tes
 [HTTP requests](tests/test_downloader.py), [archive checks](tests/test_validator.py),
 [cache recovery](tests/test_manifest.py) and [end-to-end runs](tests/test_integration.py).
 
+For TejHQ, [synthetic Parquet tests](tests/test_tejhq.py) cover pilot
+gaps and unexpected dates (D04), damaged files and manifest mismatches
+(D06), and required types, columns and file years (D07). A successful
+read only covers available rows. The pinned files end on 30 October 2026.
+
 ## Security history and row quality
 
 [Synthetic observation tests](tests/test_observations.py) cover the shared
@@ -50,7 +55,7 @@ Cross-date mapping and stock-level gap analysis are planned.
 | D03 | A security moves between EQ and BE or another series. | Partial. Preserve all series and flag unexpected EQ capitalization. Track both directions of transitions by date and export only eligible EQ rows later. |
 | D05 | A security is missing from an otherwise valid report. | Planned. Check listing, suspension, delisting, series, trading activity and source coverage. Keep unexplained gaps open. Never invent or forward-fill prices or volumes. |
 | D08 | Tickers change or get reused, and ISINs can change. | Partial. Check EQ ISIN structure and check digit. Flag shared identifiers within a day. Historical mapping requires dated evidence. Treat similar names as candidates and retain conflicting matches for review. |
-| D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. Cross-source matches are allowed. Comparison and conflict quarantine are planned. |
+| D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. TejHQ rows are sorted by date before validation across batches. Cross-source matches are allowed. Comparison and conflict quarantine are planned. |
 | D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
 | D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Partial. Open and close must lie within the daily range. Zero volume alone is allowed. Review zero volume and moves of ±20% or more against actions and gaps before drawing conclusions. Cross-day flags are planned. |
 | D18 | A calendar year may contain fewer than 252 usable sessions. | Planned. Count eligible observations per security and indicator, report gaps and delay eligibility until the lookback is available. |

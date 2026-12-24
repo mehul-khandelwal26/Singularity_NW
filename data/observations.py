@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
@@ -109,8 +109,8 @@ def check_financial_values(opening, high, low, close, volume, turnover, line_num
         raise InvalidReport("ROW_ERROR", f"Invalid EQ values at row {line_number}")
 
 
-def validate_observations(rows: Iterable[Observation]) -> None:
-    """Check a stream in trading date order within each source, stopping on error."""
+def validated_observations(rows: Iterable[Observation]) -> Iterator[Observation]:
+    """Yield each checked row in trading date order within each source."""
     latest_dates = {}
     daily = {}
     for number, row in enumerate(rows, 1):
@@ -125,6 +125,17 @@ def validate_observations(rows: Iterable[Observation]) -> None:
             latest_dates[source] = row.date
             daily[source] = DailyEquities()
 
-        if daily[source].check_identity(row.ticker, row.series, row.isin, number):
-            check_financial_values(row.open, row.high, row.low, row.close,
-                                   row.volume, row.turnover, number)
+        try:
+            if daily[source].check_identity(row.ticker, row.series, row.isin, number):
+                check_financial_values(row.open, row.high, row.low, row.close,
+                                       row.volume, row.turnover, number)
+        except InvalidReport as error:
+            detail = f"{row.date} {row.ticker} {row.series} {row.isin}: {error}"
+            raise InvalidReport(error.status, detail) from error
+        yield row
+
+
+def validate_observations(rows: Iterable[Observation]) -> None:
+    """Check the entire stream, stopping on error."""
+    for _ in validated_observations(rows):
+        pass

@@ -33,7 +33,7 @@ cannot tell us why a security stopped appearing.
 
 We checked the original ZIPs downloaded in our browser against the
 2021 and 2024 TejHQ files retrieved for this comparison. The figures below
-come from a separate analysis. The CLI currently imports ZIPs only.
+come from a separate analysis. The two readers don't compare sources automatically.
 
 | Session | NSE format | All NSE rows | NSE EQ | TejHQ EQ | Unmatched EQ rows | Different values |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -107,8 +107,8 @@ financial values must be present and finite. Prices must be positive,
 with open and close inside the inclusive low–high range. Volume must be
 whole and nonnegative. Turnover must be nonnegative. Zero volume is allowed.
 
-The ZIP reader still validates archives directly. Reading Parquet and
-mapping both formats into observations are upcoming steps. The planned
+The TejHQ reader produces these observations. The ZIP reader still
+validates archives directly. We'll map NSE rows separately. The planned
 `prices.csv` contains only eligible EQ rows with
 `date,ticker,open,high,low,close,volume`. We keep identity, turnover and
 source for selection and audit outside that export.
@@ -125,9 +125,59 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pytest -q data/tests
 ```
 
-Installation may require PyPI access. The tests use synthetic ZIPs, temporary
-caches and simulated HTTP responses. Windows installs tzdata for Asia/Kolkata.
+Installation may require PyPI access. Tests use synthetic ZIP and Parquet
+files, temporary caches and simulated HTTP responses. Windows installs tzdata for Asia/Kolkata.
 Other systems need the IANA time zone database or tzdata.
+
+## Read local TejHQ Parquet files
+
+The requirements command above installs PyArrow 27. Use the unadjusted
+files from the pinned revision. Keep the acquisition manifest alongside
+them, with one file for each year the requested dates touch.
+
+```text
+data/raw/tejhq/
+    source_manifest.json
+    nse_2020.parquet
+    nse_2021.parquet
+    ...
+    nse_2026.parquet
+```
+
+Run the selection window first, then check the project range. Both
+endpoints are inclusive.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.tejhq --start 2021-09-02 --end 2021-11-30
+.\.venv\Scripts\python.exe -m data.tejhq --start 2020-12-19 --end 2026-12-18
+```
+
+For each requested year the reader checks the filename, provider, dataset,
+revision, byte count and SHA-256 against the local acquisition record.
+It checks the required column types and that all trading dates belong
+to the file year. It reads only the ten source columns in the common
+schema, maps `symbol` to `ticker`, uses `close` for the official close
+and adds `source="TejHQ"`. It leaves the raw files and both manifests alone.
+
+Dates restart within each file. We sort the selected rows for one year
+in Arrow before passing batches of up to 8,192 rows through the shared
+checks. A duplicate can span batches. In Python, iterate over
+`data.tejhq.read_observations(start, end)` with two `datetime.date`
+values. Pass `eq_only=True` to receive EQ rows after validation.
+Consume the whole iterator before accepting a result. A later row or
+file can still fail. Row numbers refer to the date-sorted selection
+within the file.
+
+The CLI stops at the first import or validation failure with exit code 1.
+Exit code 0 means the available rows passed, even for an empty interval.
+Check the observed bounds and the provisional pilot's missing EQ dates
+and unexpected dates separately. We have no reviewed six-year calendar.
+
+On the pinned files, the pilot matched all 60 planned dates with
+97,043 EQ, 11,171 BE and 2,015 BZ rows. The project range returned
+3,144,272 rows across 1,453 dates, including 2,796,382 EQ rows.
+The last observation was 30 October 2026. We still need coverage
+through 18 December.
 
 ## Plan, import and verify NSE ZIPs
 
@@ -245,4 +295,4 @@ Git ignores `data/raw/`, `data/prices.csv` and `data/universe.csv`.
 Keep original reports and local paths private. See [edge cases](EDGE_CASES.md)
 for remaining work and [the validation log](../VALIDATION.md) for independent checks.
 
-Codex assisted with the downloader, shared validation, tests and documentation.
+Codex assisted with the downloader, Parquet reader, shared validation, tests and documentation.

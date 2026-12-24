@@ -17,10 +17,10 @@ and keeps a local record of accepted files and proposed corrections.
 You can run the offline tests without market data.
 
 We chose TejHQ's unadjusted yearly files for historical coverage after
-comparing three dates with the original NSE reports. We've tested those
-files separately. We've defined a common raw observation format and
-shared EQ checks. The Parquet importer, stock selection,
-cleaning, corporate-action adjustments and backtester are still ahead.
+comparing three dates with the original NSE reports. The Parquet importer
+checks the local files and reads raw observations using the same EQ checks
+as the ZIP reader. Stock selection, cleaning, corporate-action adjustments
+and the backtester are still ahead.
 
 - [Run the downloader and see the source comparison](data/README.md)
 - [Data quality decisions and open questions](data/EDGE_CASES.md)
