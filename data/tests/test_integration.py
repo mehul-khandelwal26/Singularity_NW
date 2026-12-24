@@ -16,25 +16,36 @@ def test_pilot_recovery(tmp_path, make_zip, capsys, monkeypatch):
     assert main(args + ["--plan"], root) == 0
     assert not root.exists()
     assert "60 expected sessions" in capsys.readouterr().out
-    days = [day for day, (kind, _) in calendar(START, CUTOFF).items() if kind != "closed"]
+
+    days = []
+    for day, (kind, source) in calendar(START, CUTOFF).items():
+        if kind != "closed":
+            days.append(day)
     files = [make_zip(day, count=1000) for day in days]
+
     gap = files[23]
     original = gap.read_bytes()
     gap.unlink()
     load = args + ["--import-dir", str(tmp_path)]
     assert main(load, root) == 1
     assert "59/60 verified" in capsys.readouterr().out
+
     gap.write_bytes(original)
     assert main(load, root) == 0
     result = capsys.readouterr().out
-    assert "60/60 verified" in result and "'CACHED': 59" in result
+    assert "60/60 verified" in result
+    assert "'CACHED': 59" in result
+
     assert main(args + ["--verify-only"], root) == 0
     assert "'CACHED': 60" in capsys.readouterr().out
+
     clean = tmp_path / "clean"
     assert main(load, clean) == 0
     with open_cache(root) as recovered, open_cache(clean) as fresh:
         query = "SELECT day, checksum FROM accepted ORDER BY day"
-        assert recovered.db.execute(query).fetchall() == fresh.db.execute(query).fetchall()
+        recovered_reports = recovered.db.execute(query).fetchall()
+        clean_reports = fresh.db.execute(query).fetchall()
+        assert recovered_reports == clean_reports
 
 
 def test_pending_and_final(tmp_path, make_zip, capsys):
@@ -134,9 +145,11 @@ def test_notice_after_acceptance(tmp_path, make_zip, state, capsys):
         event = cache.db.execute(
             "SELECT source, checksum, detail FROM events WHERE status='NOTICE_CONFLICT'"
         ).fetchone()
-        assert event[:2] == ("delay", digest)
-        assert ("verified" in event[2]) == (state == "verified")
-        assert cache.current(CUTOFF) == (digest, state == "verified")
+        source, checksum, detail = event
+        expected_valid = state == "verified"
+        assert (source, checksum) == ("delay", digest)
+        assert ("verified" in detail) == expected_valid
+        assert cache.current(CUTOFF) == (digest, expected_valid)
 
 
 def test_notice_before_first_report(tmp_path):

@@ -92,7 +92,8 @@ class Cache:
                 "SCHEMA_REVIEW", "IDENTITY_REVIEW", "SERIES_REVIEW"
             }:
                 with path.open("rb") as stream:
-                    if hashlib.file_digest(stream, "sha256").hexdigest() == checksum:
+                    actual_checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if actual_checksum == checksum:
                         self.log(day, relative, exc.status, str(exc), checksum=checksum)
                         raise
             detail = str(exc)
@@ -101,39 +102,63 @@ class Cache:
         self.log(day, relative, "CACHE_CORRUPT", detail, checksum=checksum)
         return checksum, False
 
+    def _record_notice(self, day, notice, checksum, valid, review_status):
+        if review_status:
+            detail = f"Accepted report requires {review_status}"
+        elif checksum:
+            state = "verified" if valid else "missing or damaged"
+            detail = f"Accepted report is {state}. Publication status unchanged."
+        else:
+            return self.log(day, notice, "PENDING_PUBLICATION")
+
+        return self.log(day, notice, "NOTICE_CONFLICT", detail, checksum=checksum)
+
+    def _cached_status(self, day, url, checksum, valid, review_status, verify_only):
+        """Return None when the caller should try to recover the original."""
+        pending = self.db.execute(
+            "SELECT checksum FROM pending WHERE day=?", (str(day),)
+        ).fetchone()
+
+        # Verification shows pending corrections even for damaged originals.
+        # An import must still be able to restore the original bytes.
+        if pending and (valid or review_status or verify_only):
+            if valid:
+                detail = ""
+            elif review_status:
+                detail = review_status
+            else:
+                detail = "CACHE_CORRUPT"
+            return self.log(day, url, "REVISION_PENDING", detail, checksum=pending[0])
+
+        if review_status:
+            return review_status
+        if valid:
+            return self.log(day, url, "CACHED", checksum=checksum)
+        return None
+
     def reconcile(self, day, *, folder=None, client=None, refresh=False, pending_notice=None):
         url = archive_url(day)
         filename = url.split("/")[-1]
         review_status = None
         try:
-            old, valid = self.current(day)
+            accepted_checksum, valid = self.current(day)
         except InvalidReport as review:
-            old, = self.db.execute("SELECT checksum FROM accepted WHERE day=?", (str(day),)).fetchone()
-            if pending_notice is not None:
-                return self.log(day, pending_notice, "NOTICE_CONFLICT",
-                                f"Accepted report requires {review.status}", checksum=old)
+            # A corrected file still needs approval against the accepted checksum.
+            row = self.db.execute(
+                "SELECT checksum FROM accepted WHERE day=?", (str(day),)
+            ).fetchone()
+            accepted_checksum, = row
             review_status = review.status
-            # A corrected file still needs the normal revision approval.
             valid = False
+
         if pending_notice is not None:
-            if old:
-                state = "verified" if valid else "missing or damaged"
-                return self.log(day, pending_notice, "NOTICE_CONFLICT",
-                                f"Accepted report is {state}. Publication status unchanged.",
-                                checksum=old)
-            return self.log(day, pending_notice, "PENDING_PUBLICATION")
-        if old and not refresh:
-            pending = self.db.execute("SELECT checksum FROM pending WHERE day=?", (str(day),)).fetchone()
-            # Verification should show the correction even if the old copy is
-            # damaged. An import must still be able to recover that copy.
+            return self._record_notice(day, pending_notice, accepted_checksum, valid, review_status)
+
+        if accepted_checksum and not refresh:
             verify_only = folder is None and client is None
-            if pending and (valid or review_status or verify_only):
-                detail = "" if valid else review_status or "CACHE_CORRUPT"
-                return self.log(day, url, "REVISION_PENDING", detail, checksum=pending[0])
-            if review_status:
-                return review_status
-            if valid:
-                return self.log(day, url, "CACHED", checksum=old)
+            status = self._cached_status(day, url, accepted_checksum, valid, review_status, verify_only)
+            if status is not None:
+                return status
 
         source = url
         if folder is not None:
@@ -142,7 +167,9 @@ class Cache:
             if not original.is_file():
                 return self.log(day, source, "UNRESOLVED_MISSING")
         elif client is None:
-            return self.log(day, source, "CACHE_CORRUPT" if old and not valid else "UNRESOLVED_MISSING")
+            if accepted_checksum and not valid:
+                return self.log(day, source, "CACHE_CORRUPT")
+            return self.log(day, source, "UNRESOLVED_MISSING")
 
         def record(attempt, http, status, error):
             self.log(day, source, status, error, attempt, http)
@@ -157,7 +184,7 @@ class Cache:
                 report = validate(part, day)
             else:
                 report = client.fetch(day, part, record)
-            return self.publish(day, source, part, report, old)
+            return self.publish(day, source, part, report, accepted_checksum)
         except (InvalidReport, Failure) as exc:
             detail = str(exc)
             if part.exists() and part.stat().st_size:
@@ -174,9 +201,11 @@ class Cache:
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(part, target)
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO versions VALUES(?,?,?,?,?,?,?,?,?)",
-                            (key, digest, relative.as_posix(), report.schema, report.rows,
-                             report.equities, target.stat().st_size, source, now()))
+            version = (
+                key, digest, relative.as_posix(), report.schema, report.rows,
+                report.equities, target.stat().st_size, source, now()
+            )
+            self.db.execute("INSERT OR IGNORE INTO versions VALUES(?,?,?,?,?,?,?,?,?)", version)
             if old and old != digest:
                 self.db.execute("INSERT OR REPLACE INTO pending VALUES(?,?)", (key, digest))
             else:
@@ -192,7 +221,9 @@ class Cache:
         """, (str(day), checksum)).fetchone()
         if not row or not evidence.strip():
             raise ValueError("Need the pending checksum and supporting evidence")
-        if validate(self.root / row[0], day).checksum != checksum:
+        pending_path = self.root / row[0]
+        report = validate(pending_path, day)
+        if report.checksum != checksum:
             raise ValueError("Pending archive changed")
         with self.db:
             self.db.execute("UPDATE accepted SET checksum=? WHERE day=?", (checksum, str(day)))

@@ -66,9 +66,11 @@ def test_pending_revision_during_recovery(tmp_path, make_zip):
         saved.write_bytes(b"damaged")
         assert cache.reconcile(DAY) == "REVISION_PENDING"
         assert not saved.exists()
-        assert cache.db.execute("SELECT detail FROM events ORDER BY id DESC LIMIT 1").fetchone() == (
-            "CACHE_CORRUPT",
-        )
+        latest_event = cache.db.execute(
+            "SELECT detail FROM events ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        assert latest_event == ("CACHE_CORRUPT",)
+
         path.write_bytes(original)
         assert cache.reconcile(DAY, folder=tmp_path) == "REVISION_PENDING"
         assert saved.read_bytes() == original
@@ -89,8 +91,10 @@ def test_quarantine_and_previous_acceptance(tmp_path, make_zip, modern, status):
         assert cache.current(DAY) == (None, False)
         held = next((cache.root / "quarantine").iterdir())
         assert held.read_bytes() == path.read_bytes()
-        detail, = cache.db.execute("SELECT detail FROM events WHERE status=?", (status,)).fetchone()
-        assert held.name in detail
+        event = cache.db.execute(
+            "SELECT detail FROM events WHERE status=?", (status,)
+        ).fetchone()
+        assert held.name in event[0]
 
         # Simulate the same bytes accepted by the earlier validator.
         digest = sha256(path.read_bytes()).hexdigest()
@@ -100,7 +104,11 @@ def test_quarantine_and_previous_acceptance(tmp_path, make_zip, modern, status):
         assert cache.reconcile(DAY) == status
         assert cache.reconcile(DAY, pending_notice="notice") == "NOTICE_CONFLICT"
         assert held.read_bytes() == path.read_bytes()
-        assert not cache.db.execute("SELECT 1 FROM events WHERE status='CACHE_CORRUPT'").fetchone()
+        corruption_event = cache.db.execute(
+            "SELECT 1 FROM events WHERE status='CACHE_CORRUPT'"
+        ).fetchone()
+        assert not corruption_event
+
         make_zip(DAY, count=1000)
         assert cache.reconcile(DAY, folder=tmp_path, refresh=True) == "REVISION_PENDING"
         pending, = cache.db.execute("SELECT checksum FROM pending").fetchone()

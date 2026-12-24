@@ -10,7 +10,13 @@ DAY = date(2021, 11, 30)
 @pytest.mark.parametrize("modern,day", [(False, DAY), (True, date(2024, 7, 8))])
 def test_headers(make_zip, modern, day):
     def reorder(table):
-        return "\ufeff" + "\n".join(",".join(reversed(row.split(","))) + "," for row in table.splitlines())
+        rows = []
+        for row in table.splitlines():
+            columns = row.split(",")
+            columns.reverse()
+            rows.append(",".join(columns) + ",")
+        return "\ufeff" + "\n".join(rows)
+
     result = validate(make_zip(day, modern, change=reorder), day, 2)
     assert result.equities == result.rows == 2
     assert result.schema == ("udiff" if modern else "legacy")
@@ -26,8 +32,12 @@ def test_headers(make_zip, modern, day):
     (",12,", ",8,", "ROW_ERROR"),
 ])
 def test_bad_row(make_zip, before, after, status):
+    def change_first_field(table):
+        return table.replace(before, after, 1)
+
     with pytest.raises(InvalidReport) as error:
-        validate(make_zip(DAY, change=lambda t: t.replace(before, after, 1)), DAY, 1)
+        path = make_zip(DAY, change=change_first_field)
+        validate(path, DAY, 1)
     assert error.value.status == status
 
 
@@ -104,5 +114,10 @@ def test_identity_scope(make_zip):
     other = date(2021, 11, 29)
     path = make_zip(other, change=lambda t: t.replace("ABC0", "OLD"))
     assert validate(path, other, 2).rows == 2
-    path = make_zip(DAY, change=lambda t: replace_isin(t, "").replace("ABC1,EQ", "ABC1,BE"))
+
+    def non_eq_without_isin(table):
+        table = replace_isin(table, "")
+        return table.replace("ABC1,EQ", "ABC1,BE")
+
+    path = make_zip(DAY, change=non_eq_without_isin)
     assert validate(path, DAY, 1).equities == 1

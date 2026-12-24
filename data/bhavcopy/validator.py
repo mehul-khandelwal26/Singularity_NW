@@ -38,23 +38,55 @@ def valid_isin(isin):
     """Check ISO 6166 structure and check digit, without assuming an issuer country."""
     if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
         return False
-    digits = "".join(str(int(char, 36)) for char in isin)
+    # Base 36 maps A to 10 through Z to 35 and leaves digits unchanged.
+    parts = []
+    for character in isin:
+        parts.append(str(int(character, 36)))
+    digits = "".join(parts)
+
     total = 0
     for index, digit in enumerate(reversed(digits)):
-        value = int(digit) * (2 if index % 2 else 1)
+        value = int(digit)
+        # Leave the check digit alone and double every second digit from the right.
+        if index % 2 == 1:
+            value *= 2
         total += value // 10 + value % 10
     return total % 10 == 0
+
+
+def detect_schema(header):
+    available_columns = set(header)
+    matches = []
+    for format_name, names in FIELDS.items():
+        required_columns = set(names.split())
+        if required_columns.issubset(available_columns):
+            matches.append(format_name)
+
+    # Empty trailing headings can occur in legacy reports.
+    named_columns = [name for name in header if name]
+    has_duplicates = len(set(named_columns)) != len(named_columns)
+    if len(matches) != 1 or has_duplicates:
+        raise InvalidReport("SCHEMA_ERROR", "Missing, duplicate or ambiguous headers")
+    return matches[0]
+
+
+def check_eq_values(values, line_number):
+    for field in values:
+        if len(field) > 40 or not field.replace(".", "", 1).isdecimal():
+            raise InvalidReport("ROW_ERROR", f"Invalid numeric field at row {line_number}")
+
+    opening, high, low, close, volume, turnover = map(Decimal, values)
+    prices_in_range = 0 < low <= opening <= high and low <= close <= high
+    if not prices_in_range or volume != int(volume) or turnover < 0:
+        raise InvalidReport("ROW_ERROR", f"Invalid EQ values at row {line_number}")
 
 
 def check_table(stream, day, minimum):
     reader = csv.reader(stream, strict=True)
     header = [name.strip() for name in next(reader, [])]
-    matches = [key for key, names in FIELDS.items() if set(names.split()) <= set(header)]
-    names = [name for name in header if name]
-    if len(matches) != 1 or len(set(names)) != len(names):
-        raise InvalidReport("SCHEMA_ERROR", "Missing, duplicate or ambiguous headers")
-    schema = matches[0]
+    schema = detect_schema(header)
     columns = [header.index(name) for name in FIELDS[schema].split()]
+    minimum_width = len(header) - header.count("")
     expected = day.isoformat()
     if schema == "legacy":
         expected = f"{day.day:02}-{MONTHS[day.month - 1]}-{day.year}"
@@ -66,9 +98,10 @@ def check_table(stream, day, minimum):
         if not row:
             continue
         count += 1
-        if len(row) < len(header) - header.count("") or any(row[len(header):]):
+        if len(row) < minimum_width or any(row[len(header):]):
             raise InvalidReport("CORRUPT_RESPONSE", f"Ragged row {reader.line_num}")
-        stamp, symbol, series, isin, *values = [row[i].strip() for i in columns]
+        fields = [row[index].strip() for index in columns]
+        stamp, symbol, series, isin = fields[:4]
         if stamp.upper() != expected:
             raise InvalidReport("DATE_MISMATCH", f"Row {reader.line_num} has date {stamp[:30]}")
         if not symbol or not series:
@@ -87,18 +120,26 @@ def check_table(stream, day, minimum):
                                 f"at row {reader.line_num}")
         identifiers[isin] = symbol
         equities.add(symbol)
-        if any(len(v) > 40 or not v.replace(".", "", 1).isdecimal() for v in values):
-            raise InvalidReport("ROW_ERROR", f"Invalid numeric field at row {reader.line_num}")
-        opening, high, low, close, volume, turnover = map(Decimal, values)
-        if not (0 < low <= opening <= high and low <= close <= high and
-                volume == int(volume) and turnover >= 0):
-            raise InvalidReport("ROW_ERROR", f"Invalid EQ values at row {reader.line_num}")
+        check_eq_values(fields[4:], reader.line_num)
+
     expected_schema = "legacy" if day < SWITCH else "udiff"
     if schema != expected_schema:
         raise InvalidReport("SCHEMA_REVIEW", f"{day} expected {expected_schema}, detected {schema}")
     if len(equities) < minimum:
         raise InvalidReport("LOW_COVERAGE", f"Only {len(equities)} distinct EQ symbols")
     return schema, count, len(equities)
+
+
+def expected_member(archive, expected):
+    members = archive.infolist()
+    if len(members) != 1 or members[0].filename != expected:
+        raise InvalidReport("UNEXPECTED_MEMBER", f"Expected only {expected}")
+
+    member = members[0]
+    supported = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+    if member.file_size > MAX_BYTES or member.compress_type not in supported:
+        raise InvalidReport("CORRUPT_RESPONSE", "Oversized or unsupported member")
+    return member
 
 
 def validate(path: Path, day: date, minimum=1000) -> Report:
@@ -109,20 +150,15 @@ def validate(path: Path, day: date, minimum=1000) -> Report:
     expected = archive_url(day).split("/")[-1].removesuffix(".zip")
     try:
         with zipfile.ZipFile(path) as archive:
-            members = archive.infolist()
-            if len(members) != 1 or members[0].filename != expected:
-                raise InvalidReport("UNEXPECTED_MEMBER", f"Expected only {expected}")
-            if members[0].file_size > MAX_BYTES or members[0].compress_type not in (
-                zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED
-            ):
-                raise InvalidReport("CORRUPT_RESPONSE", "Oversized or unsupported member")
-            with archive.open(members[0]) as member:
+            csv_file = expected_member(archive, expected)
+            with archive.open(csv_file) as member:
                 with io.TextIOWrapper(member, encoding="utf-8-sig", newline="") as stream:
-                    info = check_table(stream, day, minimum)
+                    schema, rows, equities = check_table(stream, day, minimum)
     except InvalidReport:
         raise
     except (zipfile.BadZipFile, csv.Error, UnicodeError, RuntimeError, EOFError,
             zlib.error, InvalidOperation, IndexError, ValueError) as exc:
         raise InvalidReport("CORRUPT_RESPONSE", str(exc)) from exc
     with path.open("rb") as source:
-        return Report(*info, hashlib.file_digest(source, "sha256").hexdigest())
+        checksum = hashlib.file_digest(source, "sha256").hexdigest()
+    return Report(schema, rows, equities, checksum)

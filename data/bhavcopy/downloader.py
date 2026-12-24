@@ -39,11 +39,15 @@ def retry_delay(value, now=None):
         if not HTTP_DATE.fullmatch(value):
             return float("inf")
         until = parsedate_to_datetime(value)
-        if value[:3] != ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[until.weekday()]:
+        weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        if value[:3] != weekdays[until.weekday()]:
             return float("inf")
         if until.tzinfo is None:
             until = until.replace(tzinfo=timezone.utc)
-        return max(0, (until - (now or datetime.now(timezone.utc))).total_seconds())
+        if not now:
+            now = datetime.now(timezone.utc)
+        seconds_remaining = (until - now).total_seconds()
+        return max(0, seconds_remaining)
     except (TypeError, ValueError, OverflowError):
         return float("inf")
 
@@ -58,12 +62,37 @@ class Downloader:
         self.retry_at = 0
         self.stopped = False
 
+    @staticmethod
+    def _save_response(response, code, path):
+        if code in (401, 403, 407, 429) or 300 <= code < 400:
+            raise Failure("ACCESS_RESTRICTED", f"Stopped on HTTP {code}")
+        if code == 404:
+            raise Failure("UNRESOLVED_MISSING", "HTTP 404")
+        if code != 200:
+            raise Failure("DOWNLOAD_FAILED", f"HTTP {code}")
+        if "html" in response.headers.get("Content-Type", "").lower():
+            raise Failure("ACCESS_RESTRICTED", "Unexpected HTML")
+
+        with path.open("wb") as output:
+            for chunk in response.iter_content(65536):
+                if output.tell() == 0 and chunk.lstrip().startswith(b"<"):
+                    raise Failure("ACCESS_RESTRICTED", "Unexpected markup")
+                if output.tell() + len(chunk) > MAX_BYTES:
+                    raise Failure("CORRUPT_RESPONSE", "Oversized response")
+                output.write(chunk)
+            size = response.headers.get("Content-Length")
+            # Content-Length describes the encoded bytes when compression is used.
+            if size and not response.headers.get("Content-Encoding"):
+                if str(output.tell()) != size:
+                    raise Failure("CORRUPT_RESPONSE", "Incomplete transfer")
+
     def fetch(self, day, path, record):
         if self.stopped:
             raise Failure("ACCESS_RESTRICTED", "Retrieval suspended")
         for attempt, delay in enumerate((2, 2, 5), 1):
             # The server's deadline applies even when the previous date ran out of attempts.
-            self.sleep(max(delay, self.retry_at - self.clock()))
+            remaining_wait = self.retry_at - self.clock()
+            self.sleep(max(delay, remaining_wait))
             code = None
             try:
                 with self.session.get(archive_url(day), stream=True, timeout=(10, 30),
@@ -74,24 +103,7 @@ class Downloader:
                         self.stopped = True
                     else:
                         self.retry_at = self.clock() + wait
-                    if code in (401, 403, 407, 429) or 300 <= code < 400:
-                        raise Failure("ACCESS_RESTRICTED", f"Stopped on HTTP {code}")
-                    if code == 404:
-                        raise Failure("UNRESOLVED_MISSING", "HTTP 404")
-                    if code != 200:
-                        raise Failure("DOWNLOAD_FAILED", f"HTTP {code}")
-                    if "html" in response.headers.get("Content-Type", "").lower():
-                        raise Failure("ACCESS_RESTRICTED", "Unexpected HTML")
-                    with path.open("wb") as output:
-                        for chunk in response.iter_content(65536):
-                            if output.tell() == 0 and chunk.lstrip().startswith(b"<"):
-                                raise Failure("ACCESS_RESTRICTED", "Unexpected markup")
-                            if output.tell() + len(chunk) > MAX_BYTES:
-                                raise Failure("CORRUPT_RESPONSE", "Oversized response")
-                            output.write(chunk)
-                        size = response.headers.get("Content-Length")
-                        if size and not response.headers.get("Content-Encoding") and str(output.tell()) != size:
-                            raise Failure("CORRUPT_RESPONSE", "Incomplete transfer")
+                    self._save_response(response, code, path)
                 report = validate(path, day)
                 record(attempt, code, "VALIDATED", "")
                 return report
@@ -102,7 +114,9 @@ class Downloader:
             record(attempt, code, error.status, str(error))
             if error.status == "ACCESS_RESTRICTED":
                 self.stopped = True
-            if self.stopped or attempt == 3 or error.status not in {
-                "UNRESOLVED_MISSING", "DOWNLOAD_FAILED", "CORRUPT_RESPONSE"
-            } or (code and 400 <= code < 500 and code not in (404, 408)):
+            if self.stopped or attempt == 3:
+                raise error
+            if error.status not in {"UNRESOLVED_MISSING", "DOWNLOAD_FAILED", "CORRUPT_RESPONSE"}:
+                raise error
+            if code and 400 <= code < 500 and code not in (404, 408):
                 raise error

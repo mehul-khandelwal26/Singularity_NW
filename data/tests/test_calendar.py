@@ -9,7 +9,8 @@ def test_pilot():
     rows = calendar(START, CUTOFF)
     assert rows[date(2021, 11, 4)][0] == "special"
     assert rows[date(2021, 11, 5)][0] == "closed"
-    assert len([k for k, _ in rows.values() if k != "closed"]) == 60
+    sessions = [kind for kind, source in rows.values() if kind != "closed"]
+    assert len(sessions) == 60
     assert min(last_sessions(rows, 60)) == START
     with pytest.raises(ValueError):
         last_sessions(rows, 61)

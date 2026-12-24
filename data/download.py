@@ -34,6 +34,11 @@ def arguments(argv):
     parser.add_argument("--evidence", help="Supporting revision notice")
     parser.add_argument("--refresh", action="store_true", help="Recheck already cached reports")
     args = parser.parse_args(argv)
+    check_arguments(parser, args)
+    return args
+
+
+def check_arguments(parser, args):
     if args.date and (args.start or args.end or args.sessions is not None):
         parser.error("Choose a single date or a range")
     if args.refresh and not (args.import_dir or args.authorized_download):
@@ -44,26 +49,45 @@ def arguments(argv):
         parser.error("Give a single date and publication evidence")
     if args.evidence is not None and args.accept_revision is None:
         parser.error("--evidence requires --accept-revision")
-    if args.accept_revision is not None and not (
-        args.date and args.accept_revision.strip() and (args.evidence or "").strip()
-    ):
-        parser.error("Give a single date and revision evidence")
-    return args
+    if args.accept_revision is not None:
+        evidence = args.evidence or ""
+        if not args.date or not args.accept_revision.strip() or not evidence.strip():
+            parser.error("Give a single date and revision evidence")
+
+
+def requested_range(args):
+    if args.date:
+        return args.date, args.date
+
+    if args.start:
+        start = args.start
+    elif args.calendar and args.sessions:
+        # A custom lookback can extend beyond the pilot period.
+        start = FIRST
+    else:
+        start = START
+    end = args.end or CUTOFF
+    return start, end
 
 
 def run(args, rows, root, session):
     client = Downloader(session, authorized=True) if args.authorized_download else None
     counts = Counter()
-    expected = sum(kind != "closed" for kind, _ in rows.values())
+    expected_sessions = 0
+    for kind, source in rows.values():
+        if kind != "closed":
+            expected_sessions += 1
+
     if args.plan:
         for day, (kind, _) in rows.items():
             print(day, kind)
-        print(f"{expected} expected sessions")
+        print(f"{expected_sessions} expected sessions")
         return 0
-    if not expected:
+    if not expected_sessions:
         print(f"No trading sessions from {min(rows)} to {max(rows)}. "
               "Use --plan to inspect closed dates.")
         return 2
+
     with open_cache(root) as cache:
         for day, (kind, source) in rows.items():
             cache.log(day, source, kind.upper())
@@ -82,16 +106,17 @@ def run(args, rows, root, session):
             if client and client.stopped:
                 print("Retrieval suspended. Check access and retry instructions.")
                 break
+
     verified = counts["VERIFIED"] + counts["CACHED"]
-    print(f"{verified}/{expected} verified; {expected - counts.total()} unprocessed")
+    unprocessed = expected_sessions - counts.total()
+    print(f"{verified}/{expected_sessions} verified; {unprocessed} unprocessed")
     print(dict(counts))
-    return 0 if verified == expected else 1
+    return 0 if verified == expected_sessions else 1
 
 
 def main(argv=None, root=RAW):
     args = arguments(argv)
-    start = args.date or args.start or (FIRST if args.calendar and args.sessions else START)
-    end = args.date or args.end or CUTOFF
+    start, end = requested_range(args)
     try:
         rows = calendar(start, end, args.calendar)
         if args.sessions is not None:

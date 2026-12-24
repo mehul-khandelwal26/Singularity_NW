@@ -38,7 +38,11 @@ def test_permission():
 def test_retry(tmp_path, make_zip):
     session, clock, log = Mock(), Clock(), Mock()
     body = make_zip(CUTOFF, count=1000).read_bytes()
-    session.get.side_effect = [requests.Timeout(), reply(503, **{"Retry-After": "7"}), reply(200, body)]
+    session.get.side_effect = [
+        requests.Timeout(),
+        reply(503, **{"Retry-After": "7"}),
+        reply(200, body),
+    ]
     client = Downloader(session, authorized=True, sleep=clock.sleep, clock=clock)
     assert client.fetch(CUTOFF, tmp_path / "part", log).rows == 1000
     assert log.call_count == 3
@@ -86,8 +90,12 @@ def test_last_retry_applies_to_next_session(tmp_path, elapsed, expected):
 def test_http_date_across_sessions(tmp_path, monkeypatch):
     session, clock = Mock(), Clock()
     start = datetime(2021, 11, 30, tzinfo=timezone.utc)
+
+    def simulated_now(tz):
+        return start + timedelta(seconds=clock.seconds)
+
     wall = Mock()
-    wall.now.side_effect = lambda tz: start + timedelta(seconds=clock.seconds)
+    wall.now.side_effect = simulated_now
     monkeypatch.setattr("data.bhavcopy.downloader.datetime", wall)
     session.get.side_effect = [
         reply(503), reply(503),

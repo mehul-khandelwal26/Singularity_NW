@@ -17,17 +17,27 @@ def calendar(start: date, end: date, path: Path | None = None):
     if path is None:
         if start < START or end > CUTOFF:
             raise ValueError("Supply a reviewed daily calendar outside the pilot window")
-        closed = {(9, 10), (10, 15), (11, 5), (11, 19)}
-        rows = {}
-        for offset in range((end - start).days + 1):
-            day = start + timedelta(days=offset)
-            kind = "regular"
-            if day.weekday() >= 5 or (day.month, day.day) in closed:
-                kind = "closed"
-            if day == date(2021, 11, 4):
-                kind = "special"
-            rows[day] = (kind, NOTICE)
-        return rows
+        return pilot_calendar(start, end)
+
+    return read_calendar(path, start, end)
+
+
+def pilot_calendar(start, end):
+    closed = {(9, 10), (10, 15), (11, 5), (11, 19)}
+    rows = {}
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        kind = "regular"
+        if day.weekday() >= 5 or (day.month, day.day) in closed:
+            kind = "closed"
+        # Muhurat trading took place on the Diwali holiday.
+        if day == date(2021, 11, 4):
+            kind = "special"
+        rows[day] = (kind, NOTICE)
+    return rows
+
+
+def read_calendar(path, start, end):
 
     rows = {}
     with path.open(encoding="utf-8-sig", newline="") as source:
@@ -40,14 +50,24 @@ def calendar(start: date, end: date, path: Path | None = None):
             if day.weekday() >= 5 and kind == "regular":
                 raise ValueError(f"Weekend trading needs a special session entry for {day}")
             rows[day] = kind, evidence
-    selected = {d: rows[d] for d in sorted(rows) if start <= d <= end}
+
+    selected = {}
+    for day in sorted(rows):
+        if start <= day <= end:
+            selected[day] = rows[day]
     if len(selected) != (end - start).days + 1:
         raise ValueError("Calendar has gaps")
     return selected
 
 
 def last_sessions(rows, count):
-    days = [day for day, (kind, _) in rows.items() if kind != "closed"]
-    if not 0 < count <= len(days):
+    trading_days = []
+    for day, (kind, source) in rows.items():
+        if kind != "closed":
+            trading_days.append(day)
+
+    if not 0 < count <= len(trading_days):
         raise ValueError("Insufficient calendar coverage or invalid session count")
-    return {day: info for day, info in rows.items() if day >= days[-count]}
+    # Keep closed days in the selected range for the plan and audit log.
+    first_session = trading_days[-count]
+    return {day: info for day, info in rows.items() if day >= first_session}
