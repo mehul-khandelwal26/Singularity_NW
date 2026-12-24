@@ -397,3 +397,48 @@ ticker are evidence for review and never contribute to coverage.
 The snapshot date is 30 November. The PDFs record creation on 1 December.
 We have no publication timestamp proving availability before evaluation.
 Resolve this and the identity flags before freezing the 60 stocks.
+
+## Check identity changes in the November snapshot
+
+Run the identity check from the repository root with the same ZIP and
+verified 2021 TejHQ file used for the constituent audit.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.identity data/raw/indices_dataNov2021.zip
+```
+
+The original audit still counts exact tickers. The separate report at
+`data/processed/identity_20211130.csv` compares those counts with linked
+histories. NSE circular CML/50211 changed ANGELBRKG to ANGELONE on
+11 November 2021. Both tickers carry INE732I01013. The first 47 sessions
+and the last 13 therefore belong to one history. The original observations
+keep their date, ticker, series, ISIN and amounts.
+
+The [identity reader](identity.py) uses the same change records to find
+predecessor tickers and check approval. A rename needs explicit approval,
+the same ISIN, matching effective and observed dates, and no other alias
+or audit issue. Overlaps, gaps in a configured transition or a different
+identity on either side stop the run.
+
+For AFFLE, CESC, IRCTC and KPRMILL the split took effect one trading
+session before TejHQ first showed the new ISIN. The source links document
+the events. The raw rows establish the observed identity dates. Keep
+those histories separate until the old and new ISINs are verified together.
+The next-session check uses trading days and applies only to these four
+events. The KPRMILL ex-date still uses a secondary source.
+
+`raw_absent` counts gaps under the exact snapshot ticker. `linked_absent`
+and `missing_sessions` show gaps after checking the configured candidate
+rows. An unexplained gap puts the ticker under review. We don't guess a
+predecessor when both ticker and ISIN differ.
+
+`history_complete` means every planned date has a row in EQ, BE or BZ.
+Check `status` separately. The pinned data has 495 unchanged histories,
+one verified rename and four splits under review. All four have complete
+date coverage, but their linked EQ, BE and BZ counts stay blank and the
+reader excludes them from resolved histories. A zero series count means
+a resolved history had no rows in that series.
+
+This check covers only 2 September through 30 November 2021. It makes
+no price adjustments or eligibility decisions. The report does not
+establish when the index snapshot was published.
