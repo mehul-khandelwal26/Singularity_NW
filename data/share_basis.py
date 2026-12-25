@@ -1,0 +1,180 @@
+"""Exact changes of share units. History always starts from raw daily bars."""
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal, localcontext, ROUND_HALF_EVEN
+from fractions import Fraction
+
+PRICES = ("open", "high", "low", "close")
+UNIT = Decimal("1e-18")
+AUTOMATIC = {"split", "reverse_split", "bonus"}
+
+
+class PendingAdjustment(ValueError):
+    """A simulation lookback crosses a change without sufficient evidence."""
+
+
+def verified_factor(event):
+    if (event["eligible"] != "True" or event["status"] != "ready"
+            or event["identity"] != "resolved" or event["review"]
+            or event["series"] != "EQ" or not event["security_id"]):
+        raise ValueError("Unverified share event")
+    kind = event["category"]
+    left, right = event["ratio"].split(":")
+    numerator = Fraction(left)
+    denominator = Fraction(right)
+    if numerator <= 0 or denominator <= 0:
+        raise ValueError("Invalid share ratio")
+    ratio = numerator / denominator
+    if kind == "bonus":
+        expected = 1 + ratio
+    elif kind in ("split", "reverse_split"):
+        old = Fraction(event["old_face"])
+        new = Fraction(event["new_face"])
+        if old <= 0 or new <= 0 or old / new != ratio:
+            raise ValueError("Inconsistent face values")
+        if ratio == 1 or (ratio > 1) != (kind == "split"):
+            raise ValueError("Incorrect split direction")
+        expected = ratio
+    else:
+        raise ValueError("Unsupported adjustment")
+    if Fraction(event["factor"]) != expected:
+        raise ValueError("Inconsistent share factor")
+    return expected
+
+
+def validate_bar(row):
+    if "basis" in row or "factor" in row or any(k.startswith("adjusted_") for k in row):
+        raise ValueError("Expected raw observations")
+    for field in (*PRICES, "turnover"):
+        if not isinstance(row[field], (int, float, Decimal)):
+            raise ValueError(f"Invalid {field}")
+        value = Decimal(str(row[field]))
+        if not value.is_finite() or value < 0 or (field != "turnover" and not value):
+            raise ValueError(f"Invalid {field}")
+    if type(row["volume"]) is not int or row["volume"] < 0:
+        raise ValueError("Invalid volume")
+    for field in ("open", "close"):
+        if not row["low"] <= row[field] <= row["high"]:
+            raise ValueError("Inconsistent OHLC")
+
+
+def adjusted_price(value, factor):
+    with localcontext() as context:
+        context.prec = 60
+        price = Decimal(str(value)) * factor.denominator / factor.numerator
+        return price.quantize(UNIT, rounding=ROUND_HALF_EVEN)
+
+
+class ShareBasis:
+    """One schedule per stable ID. No implicit latest basis for simulations."""
+
+    def __init__(self, rows, events, cutoff, boundaries, securities=()):
+        self.cutoff = cutoff
+        self._boundaries = boundaries
+        self._rows = defaultdict(list)
+        for key in securities:
+            self._rows[key] = []
+        self._dates = defaultdict(list)
+        self._products = defaultdict(lambda: [Fraction(1)])
+        self._references = defaultdict(list)
+        self._decisions = defaultdict(dict)
+        for row in rows:
+            validate_bar(row)
+            bars = self._rows[row["security_id"]]
+            if row["date"] > cutoff or (bars and bars[-1]["date"] >= row["date"]):
+                raise ValueError("Duplicate, unordered or out-of-range observation")
+            bars.append(row.copy())
+        for event in sorted(events, key=lambda e: e["ex_date"]):
+            day = date.fromisoformat(event["ex_date"])
+            if day > cutoff:
+                continue
+            key = event["security_id"]
+            if event["eligible"] == "False" and event["status"] != "ready":
+                if event["category"] in AUTOMATIC and event["status"] != "duplicate":
+                    self._decisions[key][day] = None
+                continue
+            factor = verified_factor(event)
+            days = self._dates[key]
+            if key not in self._rows or day in self._decisions[key]:
+                raise ValueError("Unknown identity or duplicate share boundary")
+            if not event.get("confirmation_session"):
+                raise ValueError("Missing confirmation session")
+            available = date.fromisoformat(event["confirmation_session"])
+            if available <= day:
+                raise ValueError("Expected confirmation after the ex-date")
+            if event.get("announcement"):
+                available = max(available, date.fromisoformat(event["announcement"]))
+            self._decisions[key][day] = available
+            days.append(day)
+            products = self._products[key]
+            products.append(products[-1] * factor)
+            self._references[key].append(event["source_id"])
+
+    def factor(self, security_id, day, *, as_of):
+        if not day <= as_of <= self.cutoff or security_id not in self._rows:
+            raise ValueError("Unknown security or unsupported adjustment basis")
+        for ex, available in self._decisions[security_id].items():
+            if day < ex <= as_of and (available is None or available > as_of):
+                raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}")
+        return self._product(security_id, day, as_of)
+
+    def _product(self, security_id, day, as_of):
+        dates = self._dates[security_id]
+        products = self._products[security_id]
+        # Cancel every event already effective on the observation date.
+        return products[bisect_right(dates, as_of)] / products[bisect_right(dates, day)]
+
+    def _adjust(self, row, as_of):
+        key = row["security_id"]
+        day = row["date"]
+        factor = self.factor(key, day, as_of=as_of)
+        result = dict(date=day, ticker=row["symbol"], isin=row["isin"], series="EQ",
+                      basis=as_of, factor=factor, turnover=row["turnover"],
+                      volume=row["volume"] * factor)
+        for field in PRICES:
+            result[field] = adjusted_price(row[field], factor)
+        # A retrospective review label can itself disclose tomorrow's outcome.
+        flags = []
+        for when, label in self._boundaries.get(key, []):
+            if when <= as_of and label not in AUTOMATIC:
+                flags.append((when, label))
+        for ex, available in self._decisions[key].items():
+            if ex <= as_of and (available is None or available > as_of):
+                flags.append((ex, "pending share change"))
+        result["economic_boundaries"] = tuple(sorted(flags))
+        return result
+
+    def history(self, security_id, *, as_of, start=date.min):
+        """EQ bars through the close of as_of. Rebase the lookback on every call."""
+        if start > as_of or as_of > self.cutoff or security_id not in self._rows:
+            raise ValueError("Unknown security or unsupported adjustment basis")
+        result = []
+        bars = self._rows[security_id]
+        first = bisect_left(bars, start, key=lambda r: r["date"])
+        end = bisect_right(bars, as_of, key=lambda r: r["date"])
+        for row in bars[first:end]:
+            if row["series"] == "EQ":
+                result.append(self._adjust(row, as_of))
+        return result
+
+    def research_rows(self):
+        for key in sorted(self._rows):
+            for row in self._rows[key]:
+                eligible = row["series"] == "EQ"
+                result = dict(row, eligible=eligible, basis=self.cutoff, factor=None,
+                              references="", adjusted_volume=None)
+                for field in PRICES:
+                    result["adjusted_" + field] = None
+                flags = self._boundaries.get(key, [])
+                result["economic_boundaries"] = "|".join(f"{d} {label}" for d, label in flags)
+                if eligible:
+                    # Research uses final audited terms even for an earlier basis.
+                    factor = self._product(key, row["date"], self.cutoff)
+                    start = bisect_right(self._dates[key], row["date"])
+                    result["references"] = "|".join(self._references[key][start:])
+                    result["factor"] = str(factor)
+                    result["adjusted_volume"] = str(row["volume"] * factor)
+                    for field in PRICES:
+                        result["adjusted_" + field] = adjusted_price(row[field], factor)
+                yield result

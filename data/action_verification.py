@@ -126,7 +126,8 @@ def assess(row, ticker, company, history, days, daily):
                      phase=phase(day) if day else "unknown", announcement=row.get("announcement"),
                      effective=None, first_new_isin=None, ticker_transition=current.get("ticker_transition"),
                      previous_close=before.get("close"), ex_close=current.get("close"),
-                     next_close=after.get("close"), entitlement="", application=None,
+                     next_close=after.get("close"), confirmation_session=None,
+                     entitlement="", application=None,
                      terms_source="", eligible=False, treatment="no price adjustment",
                      status="no adjustment", review="")
         if owner == "review":
@@ -139,6 +140,10 @@ def assess(row, ticker, company, history, days, daily):
                          terms_source="VEDL/SE/21-22/159")
         if kind in ("split", "reverse_split", "bonus"):
             event.update(treatment="share factor", status="ready")
+            # Every automatic decision below uses the following session's close.
+            # Store the observation date separately from the economic ex-date.
+            if after:
+                event["confirmation_session"] = days[pos + 1]
             if kind != "bonus":
                 split = SPLITS.get(ticker)
                 if not split or split[0] != str(day):
@@ -183,14 +188,21 @@ def assess(row, ticker, company, history, days, daily):
         yield event
 
 
+SHARE_CHANGES = {"split", "reverse_split", "bonus", "rights", "buyback",
+                 "merger", "demerger", "capital_reduction"}
+
+
 def reconcile(events):
     groups = defaultdict(list)
-    revisions = set()
+    revisions = defaultdict(set)
     for event in events:
         key = (event["security_id"], event["ex_date"], event["category"], event["subtype"])
         groups[key].append(event)
         if "cancellation or revision" in event["review"]:
-            revisions.add((event["security_id"], event["ex_date"]))
+            family = event["category"]
+            if family in ("other", "unresolved") or "provider type disagrees" in event["review"]:
+                family = "unknown"
+            revisions[key[:2]].add(family)
     for key, group in groups.items():
         seen = set()
         for event in group:
@@ -199,8 +211,22 @@ def reconcile(events):
             if signature in seen:
                 event.update(status="duplicate", eligible=False, review="duplicate source terms")
             seen.add(signature)
-        if len(seen) > 1 or key[:2] in revisions:
+        affected = revisions[key[:2]]
+        if len(seen) > 1 or key[2] in affected or "unknown" in affected:
             for event in group:
                 if event["status"] != "duplicate":
                     event.update(status="review", eligible=False)
                     event["review"] = (event["review"] + "; competing or revised same-day terms").strip("; ")
+
+    # Separate notices can describe different actions on the same share basis.
+    # Exact duplicates above count once. Cash and meetings do not change units.
+    changes = defaultdict(list)
+    for event in events:
+        if event["status"] != "duplicate" and event["category"] in SHARE_CHANGES:
+            changes[event["security_id"], event["ex_date"]].append(event)
+    for group in changes.values():
+        if len(group) > 1:
+            for event in group:
+                event.update(status="review", eligible=False)
+                reason = "simultaneous share changes need sequencing"
+                event["review"] = (event["review"] + "; " + reason).strip("; ")

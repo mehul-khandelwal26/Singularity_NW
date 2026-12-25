@@ -340,11 +340,66 @@ even though its action ID was stale. IRCTC and JUBLFOOD first showed their
 new ISIN one session after the split. MAZDOCK, NAUKRI and COFORGE showed
 it on the ex-date. The record date never sets the factor boundary.
 
+## Share unit checks
+
+Grouping notices by action type allowed a split and a bonus filed separately
+for one ex-date to pass together. The ratio might refer to shares before
+or after the split. We now remove duplicate notices from consideration
+first, then hold simultaneous changes to share count for review. An
+ordinary dividend can still accompany a split. The nine historical
+factors survived this check.
+
+Through 30 October 2026 the 60 lines span 1,453 sessions. Of 83,871
+confirmed observations, 7,079 EQ rows changed units and 76,529 EQ rows
+kept their original values. The 263 BE rows retain raw values only.
+The other 3,309 security-sessions still have no trading observation.
+The second calculation read the original Parquet rows, rebuilt factors
+from face values and bonus terms and compared all four prices, volume
+and rupee turnover. It found no differences. This is a developer check.
+
+| Ticker | Ex-date | Factor | Previous close in INR | In ex-date units | Ex-close | Move |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| IRCTC | 2021-10-28 | 5 | 4130.15 | 826.03 | 913.50 | +10.59% |
+| IEX | 2021-12-03 | 3 | 729.55 | 243.1833… | 255.75 | +5.17% |
+| JUBLFOOD | 2022-04-19 | 5 | 2844.70 | 568.94 | 546.20 | −4.00% |
+| BPCL | 2024-06-21 | 2 | 626.25 | 313.125 | 307.60 | −1.76% |
+| RELIANCE | 2024-10-28 | 2 | 2655.70 | 1327.85 | 1334.35 | +0.49% |
+| MAZDOCK | 2024-12-27 | 2 | 4729.75 | 2364.875 | 2317.40 | −2.01% |
+| NAUKRI | 2025-05-07 | 5 | 6984.50 | 1396.90 | 1385.00 | −0.85% |
+| COFORGE | 2025-06-04 | 5 | 8499.00 | 1699.80 | 1724.50 | +1.45% |
+| METROPOLIS | 2026-03-20 | 4 | 1823.80 | 455.95 | 441.10 | −3.26% |
+
+IRCTC had the largest move. It opened at INR 817 on the split day and
+traded between 810 and 983. The close of 913.50 fits that range. Waiting
+for the next day's ISIN would have divided the ex-close by five again.
+On a 27 October basis the prior close remains 4130.15 and volume remains
+5,358,793. On 28 October those same trades represent 26,793,965 shares.
+The earlier cutoff produced no adjustments across 12,409 observations.
+
+### When a factor becomes usable
+
+The original simulation inherited the audit's final decision on the ex-date.
+Withholding RELIANCE's 29 October 2024 row changed the previous close shown
+on 28 October from INR 1327.85 to 2655.70. The audit needs the following
+session to confirm the event, so neither answer was safe for that lookback
+on 28 October. The simulation now reports a pending change. With the original
+data the adjusted close becomes available after trading on 29 October.
+
+For each of the nine events we removed the next observation in memory,
+then separately changed its series to BE. Both experiments left the earlier
+history, ex-date warning and blocked lookback unchanged. The altered histories
+stayed pending at the following close. These checks cover the observations
+we have. The feed cannot reconstruct the publication history of every notice.
+
+Each affected stock has only one eligible event in this sample.
+Sequential actions and reverse splits rely on synthetic checks. A later
+bonus on RELIANCE changes share units across its earlier demerger but
+does nothing to value the JFSL distribution.
+
 ## What remains
 
-- **Adjustments.** Keep raw prices. Apply verified split and bonus factors
-  only before the ex-date. Decide how to handle fractional volumes and
-  other events. Initial returns exclude cash dividends.
+- **Portfolio treatment.** Decide how to value distributions, subscriptions,
+  cash flows and fractional entitlements. The price series excludes dividends.
 - **Coverage.** The NSE export includes nine relevant events beyond the
   current price cutoff. Reconcile them as part of extending prices to 18 December 2026.
 - **Backtest inputs.** Check missing rows, suspensions, delistings, series

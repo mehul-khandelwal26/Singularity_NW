@@ -97,11 +97,51 @@ def test_reference_is_evidence_not_a_second_event(tmp_path, monkeypatch):
     assert not evaluate(nse_record_date="2022-01-07")["eligible"]
 
 
+@pytest.mark.parametrize("kind", ["split", "reverse_split", "rights", "buyback",
+                                  "merger", "demerger", "capital_reduction"])
+def test_separate_same_day_notices(kind):
+    bonus = evaluate()
+    other = dict(bonus, category=kind, source_id="other", raw_subject=kind)
+    cash = evaluate("Dividend Rs 4", type="dividend")
+    reconcile([bonus, other, cash])
+    assert not bonus["eligible"] and not other["eligible"]
+    assert cash["status"] == "no adjustment"
+
+
+def test_split_and_cash_can_coexist():
+    split = dict(evaluate(), category="split")
+    cash = evaluate("Dividend Rs 4", type="dividend")
+    reconcile([split, cash])
+    assert split["eligible"] and cash["status"] == "no adjustment"
+
+
 def test_cancellation_holds_original():
     first = evaluate()
     cancelled = evaluate("Bonus 2:1 withdrawn")
     reconcile([first, cancelled])
     assert not first["eligible"] and not cancelled["eligible"]
+
+
+@pytest.mark.parametrize("kind", ["bonus", "split", "reverse_split"])
+def test_cancelled_cash_notice_is_independent(kind):
+    share = dict(evaluate(), category=kind)
+    cash = evaluate("Final Dividend Rs 4", type="dividend")
+    withdrawn = evaluate("Cancelled Dividend Rs 4", type="dividend")
+    reconcile([withdrawn, cash, share])
+    assert share["eligible"]
+    assert cash["status"] == withdrawn["status"] == "review"
+
+
+def test_ambiguous_revision_still_blocks_shares():
+    bonus = evaluate()
+    unknown = evaluate("Previous notice withdrawn")
+    reconcile([bonus, unknown])
+    assert not bonus["eligible"]
+
+
+def test_decision_uses_next_session_even_if_record_date_is_same_day():
+    bonus = evaluate(record_date=DAY)
+    assert bonus["eligible"] and bonus["confirmation_session"] == DAYS[-1]
 
 
 def test_duplicates_and_conflicts():

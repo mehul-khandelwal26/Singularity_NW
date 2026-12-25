@@ -72,22 +72,24 @@ dates for review and never treats a purpose match as a verified factor.
 [Action tests](tests/test_actions.py) cover dated aliases, ticker reuse, gaps,
 series changes, exact terms, conflicts and interrupted publication (D03,
 D05, D08, D12-D16, D25). See [the workflow](README.md#corporate-actions-and-dated-identities).
-The factor audit is implemented. Applying adjustments remains planned. The initial return series will cover
-splits and bonuses and exclude cash dividends.
+[Adjustment tests](tests/test_adjustments.py) cover D12–D17 and D26,
+including historical cutoffs, missing bars, damaged inputs and failed
+publication. [Real comparisons](FINDINGS.md#share-unit-checks) cover
+ordinary splits and bonuses. Portfolio accounting remains open.
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
-| D12 | Splits and bonuses create artificial price jumps. | The parser checks face values and bonus entitlements against structured terms and nearby prices. The next step is to apply factors cumulatively only before each ex-date. Divide OHLC and multiply volume. Document fractional volumes. Check a real split, bonus issues, multiple actions and ex-date boundaries. |
+| D12 | Splits and bonuses create artificial price jumps. | Verified factors divide OHLC and multiply volume strictly before the ex-date. Products and fractional volumes are exact. Reverse splits and sequential actions have synthetic coverage. |
 | D13 | Dividends, rights, mergers, demergers, spin-offs and buybacks can require different treatment. | Normalized rows retain source text, labels and ex-dates. Rights, mergers and demergers have no automatic price factor. Review official terms and keep unresolved actions separate. Never guess factors. |
-| D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | NSE corroboration stays on the provider row. Exact duplicates are excluded and competing terms or withdrawal notices require review. Versioning by identity, terms and date remains planned. Apply each once and rebuild affected history from raw prices after corrections. |
-| D15 | An ambiguous description can lead to an incorrect adjustment. | The raw description is retained. The parser splits compound subjects. Ambiguities need review against notices. A price jump alone cannot establish an action. |
-| D16 | Multiple adjustment conventions can lead to double adjustment. | Record the price and volume basis, inputs and factors. Compare equivalent series and keep the raw history reproducible. |
+| D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | Exclude exact duplicates. Scope clear cancellations to their event family and hold ambiguous notices for review. [Action tests](tests/test_actions.py) cover a withdrawn dividend alongside a share change. Rebuild from raw prices after corrections. Historical notice versions remain unavailable. |
+| D15 | An ambiguous description can lead to an incorrect adjustment. | Keep the subject and parse its components. Hold simultaneous share changes across notices for review. An independent cash dividend can coexist. A price jump alone cannot establish an action. |
+| D16 | Multiple adjustment conventions can lead to double adjustment. | Start from verified raw bars, reject adjusted inputs and stale audit snapshots, and check the serialized results against source terms and prices. |
 
 ## Selection, comparison and publication
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
-| D17 | Using later information can introduce survivorship or look-ahead bias. | The fixed cohort assumes the 30 November 2021 snapshot was available before evaluation. Publication remains unverified. [Universe tests](tests/test_universe.py) check that the warning survives export. Never replace a member based on later performance or disappearance. |
+| D17 | Using later information can introduce survivorship or look-ahead bias. | The [as-of interface](README.md#simulation-inputs) blocks lookbacks crossing unconfirmed share changes. [Adjustment tests](tests/test_adjustments.py) vary next-session evidence and announcement dates. Notice publication times and availability of the November snapshot before evaluation remain unverified. [Universe tests](tests/test_universe.py) check the snapshot warning. Never replace a member based on later performance or disappearance. |
 | D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. See the [three original reports](FINDINGS.md#comparing-the-two-formats). Broader sampling and independent review remain open. |
 | D25 | An interrupted build could leave inconsistent prices and metadata. | CSV reports use a temporary file and atomic replacement. A lock protects the fixed universe, and conflicting reruns fail. Publishing prices and metadata together remains planned. |
 

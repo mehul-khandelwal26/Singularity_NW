@@ -1,7 +1,7 @@
 # Historical NSE equity data
 
 The pipeline reads unadjusted daily NSE cash-market data, builds a fixed
-60-stock universe and inventories possible corporate actions. Start with
+60-stock universe and adjusts for verified splits and bonuses. Start with
 the selection window (2 September to 30 November 2021 inclusive). The
 project spans 19 December 2020 to 18 December 2026. The pinned prices end
 on 30 October 2026, leaving 34 sessions uncovered.
@@ -116,7 +116,7 @@ The planned `prices.csv` has exactly `date,ticker,open,high,low,close,volume`.
 Use eligible EQ rows, ISO dates, decimal prices, official closes, unique
 date/ticker keys and deterministic sorting. Keep source identifiers,
 turnover, adjustment factors and exceptions separately. Preserve the raw
-values. The adjusted-volume rounding rule is open.
+values. The research series retains fractional volumes exactly.
 
 ## Reproduce the selection
 
@@ -297,17 +297,106 @@ The phase column splits warm-up at the start and end of selection.
 actions before checking provider labels, cash totals, ratios and face values.
 Amounts are INR per share. For splits the factor is old face value divided
 by new face value. For bonuses it is one plus new shares per existing share.
-Only use rows with `eligible=True` as inputs to a future factor calculation.
+Only rows with `eligible=True` can supply a share factor.
 Require an open ex-date, resolved identity, consistent terms and adjacent
 EQ evidence. A factor times ex-close divided by previous close outside
 0.75 to 1.25 triggers review. This tolerance is a diagnostic choice.
 Dates never shift. Blank dates mean unknown or inapplicable.
 
 Conflicting same-day terms, revisions and cancellations require review.
+An identifiable cancellation affects its own event family. A withdrawn
+dividend leaves a separate bonus intact. An unclear cancellation holds
+the day's events for review.
 Exact repeated terms are retained and excluded from repeat application.
 Cash dividends, meetings and buybacks produce no price factor. Rights
 and distributions require portfolio decisions. See [material events](FINDINGS.md#portfolio-events).
-No adjusted series is written.
+
+## Share adjustments
+
+Run offline with the same inputs and environment as the action audit.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.actions
+.\.venv\Scripts\python.exe -m data.adjustments --cutoff 2026-10-30
+```
+
+The inclusive cutoff defaults to the last covered date. Earlier dates
+must include at least one session. Later dates require new verified source
+coverage. The command rebuilds the audit in isolation and compares the
+version and all report hashes with the published copy. A mismatch stops
+publication. Investigate the inputs before regenerating the audit.
+
+For observation date D and basis B, multiply each verified share factor
+whose ex-date E satisfies `D < E <= B`. An empty product is one. Divide
+raw OHLC by that product and multiply raw volume by it. Turnover stays in
+rupees. A consolidation can have a factor below one. Two changes to share
+count on the same day require review even across separate notices.
+
+[ShareBasis](share_basis.py) uses exact fractions and cumulative products.
+It converts prices from the source float's decimal text, uses 60 digits
+of working precision and rounds once to 18 decimal places, ties to even.
+Volumes and factors are fractions, stored as integer or numerator/denominator
+strings. These volumes measure trading activity in comparable units.
+Fractional entitlements and their settlement remain portfolio decisions.
+
+### Simulation inputs
+
+Load once and request the lookback again at each simulated close.
+
+```python
+from datetime import date
+from data.adjustments import load_history
+
+book = load_history()
+security = "INE335Y01020"  # frozen key for IRCTC
+today = date(2022, 1, 3)
+bars = book.history(security, start=date(2021, 10, 1), as_of=today)
+factor = book.factor(security, date(2021, 10, 27), as_of=today)
+```
+
+Use these EQ bars for indicators and absolute price rules. For an opening
+decision use the last completed close. History stops at the requested
+date and exposes the trading ticker and ISIN. Keep the frozen key internal
+and the cohort out of signals before evaluation.
+
+The ex-date sets the share units. The following trading close supplies
+the last price and identity evidence required by the audit. The simulation
+can use the factor from that close, or a later recorded announcement date.
+Until then, both queries raise `data.share_basis.PendingAdjustment` when
+they cross the ex-date. Skip the affected signal and rebuild its lookback
+once confirmed. Never substitute a factor of one. A window starting on the
+ex-date can still read the new units and carries a pending warning.
+Unresolved share changes keep blocking windows that cross them.
+
+The source files lack a complete history of publication times and revisions.
+We assume dated terms are available by confirmation unless a later announcement
+is recorded. This convention cannot prove when each notice first reached traders.
+
+Check `economic_boundaries` before interpreting returns. Rights, demergers,
+buybacks and merger relationships carry dated warnings. A scheme record
+date is labelled separately when the effective date is unknown. Cash
+dividends are excluded. Consult the action and scheme reports even when
+a trading line ends. Missing and non-EQ sessions need separate handling.
+
+### Research outputs
+
+Follow `data/processed/adjustments/current.json` to its version directory.
+The pointer lists SHA-256 digests and changes only after verification.
+The Parquet file uses one fixed research basis for the entire window.
+Even an early cutoff uses retrospective verification, which can include
+a confirmation session after that cutoff.
+Never feed it to a historical strategy.
+
+| File | Contents |
+| --- | --- |
+| `adjusted_observations.parquet` | Raw fields including symbol and ISIN, frozen ticker, stable ID, basis, event references, economic boundaries and adjusted OHLCV. Only EQ is eligible. Other series have null adjusted fields. |
+| `adjustment_events.csv`, `adjustment_factors.csv`, `adjustment_review.csv` | Covered components, eligible changes and review items respectively. Join source ID and component to the versioned action audit for full terms. |
+| `scheme_relationships.csv`, `missing_sessions.csv` | Separate position relationships and every missing security-session with its original status and reason. |
+| `boundary_checks.csv` | Prior close and volume in ex-date units, ex-close and percentage move. |
+| `adjustment_summary.json` | Coverage, counts and the action snapshot with its hashes. Its summary identifies the universe, provider, calendar and raw file checksums. |
+
+The [verification pass](adjustment_checks.py) rereads the raw files and
+checks every exported observation. See [real examples](FINDINGS.md#share-unit-checks).
 
 ## Read an NSE ZIP and compare sources
 
@@ -466,5 +555,5 @@ alone cannot establish closure or a publication delay.
 ## Review and attribution
 
 Codex assisted with the downloader, readers, validation, comparison,
-selection, action inventory, tests and documentation. Follow the
+selection, action audit, adjustments, tests and documentation. Follow the
 [independent review workflow](EDGE_CASES.md#reviewing-changes).

@@ -3,6 +3,7 @@ import csv
 import hashlib
 import json
 import tempfile
+import time
 from collections import Counter, defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -34,39 +35,63 @@ def read(path):
         return list(csv.DictReader(stream))
 
 
-def publish(root, tables, summary):
+def render(folder, tables, summary, *, summary_name="corporate_actions_summary.json",
+           write_extra=None, headers=None):
+    """Write one snapshot and fingerprint it without changing the current version."""
+    for name, rows in tables.items():
+        with (folder / (name + ".csv")).open("w", encoding="utf8", newline="") as stream:
+            if not rows and headers and name in headers:
+                fields = headers[name]
+            elif not rows and name == "corporate_actions_review":
+                fields = tables["corporate_actions_normalized"][0].keys()
+            elif not rows:
+                continue
+            else:
+                fields = rows[0].keys()
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+    if write_extra:
+        write_extra(folder)
+    (folder / summary_name).write_text(
+        json.dumps(summary, sort_keys=True, indent=2), encoding="utf8")
+    hashes = {}
+    for path in sorted(folder.iterdir()):
+        hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    payload = json.dumps(hashes, sort_keys=True, indent=2)
+    version = hashlib.sha256(payload.encode()).hexdigest()[:16]
+    return dict(version=version, hashes=hashes)
+
+
+def publish(root, tables, summary, *, summary_name="corporate_actions_summary.json",
+            write_extra=None, headers=None):
     # Readers follow one pointer after all files are closed. Older snapshots
     # remain readable even if publication stops between the two renames.
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(str(root / "writer.lock")), tempfile.TemporaryDirectory(dir=root) as tmp:
         folder = Path(tmp) / "reports"
         folder.mkdir()
-        for name, rows in tables.items():
-            with (folder / (name + ".csv")).open("w", encoding="utf8", newline="") as stream:
-                if not rows and name == "corporate_actions_review":
-                    fields = tables["corporate_actions_normalized"][0].keys()
-                elif not rows:
-                    continue
-                else:
-                    fields = rows[0].keys()
-                writer = csv.DictWriter(stream, fieldnames=fields)
-                writer.writeheader()
-                writer.writerows(rows)
-        (folder / "corporate_actions_summary.json").write_text(
-            json.dumps(summary, sort_keys=True, indent=2), encoding="utf8")
-        hashes = {}
-        for path in sorted(folder.iterdir()):
-            hashes[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
-        payload = json.dumps(hashes, sort_keys=True, indent=2)
-        version = hashlib.sha256(payload.encode()).hexdigest()[:16]
+        metadata = render(folder, tables, summary, summary_name=summary_name,
+                          write_extra=write_extra, headers=headers)
+        version = metadata["version"]
+        hashes = metadata["hashes"]
         destination = root / version
         if not destination.exists():
-            folder.rename(destination)
+            # Windows readers can briefly hold a newly closed directory.
+            # Keep the old pointer intact if the lock persists.
+            for delay in (0.05, 0.15, 0.4, None):
+                try:
+                    folder.rename(destination)
+                    break
+                except PermissionError:
+                    if delay is None:
+                        raise
+                    time.sleep(delay)
         for name, digest in hashes.items():
             if hashlib.sha256((destination / name).read_bytes()).hexdigest() != digest:
                 raise ValueError("Damaged published snapshot")
         pointer = Path(tmp) / "current.json"
-        pointer.write_text(json.dumps(dict(version=version, hashes=hashes), indent=2), encoding="utf8")
+        pointer.write_text(json.dumps(metadata, indent=2), encoding="utf8")
         pointer.replace(root / "current.json")
         return destination
 
@@ -117,11 +142,12 @@ def references(names):
     return matches, outside
 
 
-def main():
+def build_reports():
     members = read(DATA / "universe.csv")
     universe = {r["ticker"]: r["cutoff_isin"] for r in members}
     inverse = {v: k for k, v in universe.items()}
-    if len(members) != 60 or len(inverse) != 60 or any(r["provisional"] != "False" for r in members):
+    if (len(universe) != 60 or len(members) != 60 or len(inverse) != 60
+            or any(r["provisional"] != "False" for r in members)):
         raise ValueError("Expected frozen universe")
     companies = {r["ticker"]: r["name"] for r in members}
     candidates, names, symbols = inputs(members)
@@ -178,6 +204,15 @@ def main():
                    categories=Counter(x["category"] for x in events),
                    statuses=Counter(x["status"] for x in events), ownership=ownership,
                    unmatched=sorted(set(universe) - {x["frozen"] for x in events}))
+    entries = tejhq.load_manifest(tejhq.ROOT)
+    summary["price_sha256"] = {name: entry["sha256"] for name, entry in entries.items()}
+    summary["calendar_sha256"] = hashlib.sha256(tejhq.CALENDAR.read_bytes()).hexdigest()
+    summary["action_sha256"] = {name: digest for name, (_, digest) in source.FILES.items()}
+    return tables, summary
+
+
+def main():
+    tables, summary = build_reports()
     print(publish(OUTPUT, tables, summary))
     print(json.dumps(summary, indent=2))
 

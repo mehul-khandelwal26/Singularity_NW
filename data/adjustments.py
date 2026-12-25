@@ -1,0 +1,167 @@
+"""Publish a research snapshot, or load verified raw bars for as-of queries."""
+import argparse
+import hashlib
+import json
+import tempfile
+from collections import Counter, defaultdict
+from datetime import date
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from . import actions, security_history, tejhq
+from .action_verification import SHARE_CHANGES
+from .adjustment_checks import verify
+from .bhavcopy.calendar import FIRST, calendar
+from .share_basis import ShareBasis, PRICES
+
+OUTPUT = actions.DATA / "processed" / "adjustments"
+END = actions.source.END
+EVENT_FIELDS = ("security_id", "frozen", "ex_date", "category", "ratio", "old_face",
+                "new_face", "factor", "source_id", "component", "identity", "series",
+                "eligible", "status", "review", "treatment", "cash", "entitlement",
+                "confirmation_session")
+
+
+def checked_snapshot(root):
+    # Recompute the audit in isolation. A self-consistent old pointer alone
+    # cannot prove compatibility with the current inputs and decision rules.
+    pointer = json.loads((root / "current.json").read_text())
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        expected = actions.render(Path(tmp), *actions.build_reports())
+        if pointer != expected:
+            raise ValueError("Stale Stage 6B snapshot. Run python -m data.actions")
+    folder = root / pointer["version"]
+    for name, digest in pointer["hashes"].items():
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Damaged Stage 6B input {name}")
+    return folder, pointer
+
+
+def trading_rows(intervals, days):
+    symbols = {r["expected_symbol"] for r in intervals}
+    isins = {r["expected_isin"] for r in intervals}
+    raw = {}
+    for row in security_history.observations(symbols, isins, days[-1]):
+        key = row["symbol"], row["isin"], row["date"], row["series"]
+        if key in raw:
+            raise ValueError(f"Duplicate trading row {key}")
+        raw[key] = row
+    bars = []
+    gaps = []
+    seen = set()
+    for interval in intervals:
+        start = date.fromisoformat(interval["first"])
+        end = date.fromisoformat(interval["last"])
+        for day in days:
+            if not start <= day <= end:
+                continue
+            identity = dict(security_id=interval["security_id"], frozen=interval["frozen"])
+            key = identity["security_id"], day
+            if key in seen:
+                raise ValueError(f"Overlapping identity intervals {key}")
+            seen.add(key)
+            if interval["status"] != "confirmed":
+                gaps.append(dict(identity, date=day, status=interval["status"],
+                                 reason=interval["reason"]))
+                continue
+            key = interval["ticker"], interval["isin"], day, interval["series"]
+            bars.append(dict(raw.pop(key), **identity))
+    if len(seen) != len(days) * 60:
+        raise ValueError("Incomplete identity map")
+    return bars, gaps
+
+
+def economic_flags(events, schemes, anchors):
+    flags = defaultdict(list)
+    for row in events:
+        if (row["category"] in SHARE_CHANGES and row["eligible"] == "False"
+                and row["status"] != "duplicate"):
+            flags[row["security_id"]].append((date.fromisoformat(row["ex_date"]), row["category"]))
+    for row in schemes:
+        when = row["effective"] or row["record_date"]
+        label = "scheme effective" if row["effective"] else "scheme record"
+        for side in ("predecessor", "successor"):
+            ticker = row[side]
+            if ticker in anchors:
+                flags[anchors[ticker]].append((date.fromisoformat(when), label))
+    for values in flags.values():
+        values.sort()
+    return flags
+
+
+def prepare(cutoff):
+    if not FIRST <= cutoff <= END:
+        raise ValueError(f"Cutoff outside {FIRST} to {END}")
+    days = []
+    for day, (kind, _) in calendar(FIRST, END, tejhq.CALENDAR).items():
+        if day <= cutoff and kind != "closed":
+            days.append(day)
+    days.sort()
+    if not days:
+        raise ValueError("No available trading sessions")
+    folder, pointer = checked_snapshot(actions.OUTPUT)
+    intervals = actions.read(folder / "historical_identity_map.csv")
+    anchors = {r["frozen"]: r["security_id"] for r in intervals}
+    bars, gaps = trading_rows(intervals, days)
+    covered = []
+    for row in actions.read(folder / "corporate_actions_normalized.csv"):
+        if date.fromisoformat(row["ex_date"]) <= cutoff:
+            covered.append(row)
+    events = [{name: row[name] for name in EVENT_FIELDS} for row in covered]
+    relations = actions.read(folder / "scheme_relationships.csv")
+    schemes = []
+    for row in relations:
+        if (row["effective"] or row["record_date"]) <= str(cutoff):
+            schemes.append(row)
+    flags = economic_flags(events, schemes, anchors)
+    book = ShareBasis(bars, covered, cutoff, flags, anchors.values())
+    tables = dict(adjustment_events=events, adjustment_review=[r for r in events if r["review"]],
+                  adjustment_factors=[r for r in events if r["eligible"] == "True"],
+                  scheme_relationships=schemes, missing_sessions=gaps)
+    summary = dict(basis=str(cutoff), sessions=len(days), stage6b=pointer,
+                   confirmed=len(bars), series=Counter(r["series"] for r in bars),
+                   missing=len(gaps), events=len(events), share_events=len(tables["adjustment_factors"]),
+                   economic_review_ids=sorted(flags), complete_economic_returns=False)
+    headers = {name: EVENT_FIELDS for name in ("adjustment_events", "adjustment_review",
+                                              "adjustment_factors")}
+    headers["scheme_relationships"] = relations[0].keys()
+    headers["missing_sessions"] = ("security_id", "frozen", "date", "status", "reason")
+    return book, tables, summary, headers, days
+
+
+def load_history(cutoff=END):
+    return prepare(cutoff)[0]
+
+
+def publish(cutoff):
+    book, tables, summary, headers, days = prepare(cutoff)
+    schema = dict(tejhq.COLUMNS, frozen=pa.string(), security_id=pa.string(),
+                  eligible=pa.bool_(), basis=pa.date32(), factor=pa.string(),
+                  references=pa.string(), adjusted_volume=pa.string(),
+                  economic_boundaries=pa.string())
+    for field in PRICES:
+        schema["adjusted_" + field] = pa.decimal128(38, 18)
+
+    def write_checked(folder):
+        path = folder / "adjusted_observations.parquet"
+        table = pa.Table.from_pylist(list(book.research_rows()), schema=pa.schema(schema))
+        pq.write_table(table, path)
+        source = actions.OUTPUT / summary["stage6b"]["version"]
+        counts = verify(folder, source, days, book)
+        summary.update(counts)
+
+    return actions.publish(OUTPUT, tables, summary, headers=headers,
+                           summary_name="adjustment_summary.json", write_extra=write_checked)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cutoff", type=date.fromisoformat, default=END)
+    args = parser.parse_args()
+    print(publish(args.cutoff))
+
+
+if __name__ == "__main__":
+    main()
