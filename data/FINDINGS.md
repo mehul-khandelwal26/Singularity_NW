@@ -289,11 +289,59 @@ Those 19 rows and one SPICEJET event account for the 20 missing
 same-symbol observations above. JUSTDIAL, SWSOLAR and TV18BRDCST had
 no candidate under the names checked. Their event coverage remains open.
 
+## Dated ownership and event terms
+
+The inventory flagged differences against the frozen ISIN. Checking the
+dated trading line instead resolved 121 of the 165 ex-date differences
+through a previous identifier in symbol history. For 44 rows across
+APOLLOHOSP, AUROPHARMA and NATIONALUM, the source ID was absent from
+that history. We accepted ownership on the combined issuer prefix,
+normalised legal name, exact symbol, frozen ISIN and dated trading line.
+These are inferences about ownership, not corrections to the original IDs.
+
+Nineteen events used a later spelling of the same security. For example,
+the 14 October 2025 TMPV event belongs to the TATAMOTORS line. The symbol
+changed on 24 October. A demerger still needs separate accounting.
+SPICEJET's 3 January 2024 meeting remains unassigned because its last
+available observation was 28 April 2023. Across the whole period 83,871
+security-sessions had a confirmed line and 3,309 lacked observations.
+The gaps include early listing histories, discontinued lines and gaps in
+EMBDL during April and May 2026. A missing row alone gives no cause.
+
+JUSTDIAL's July 2020 buyback and SWSOLAR's February 2020 dividend precede
+the window. Both have continuous observations, including 56 BE sessions
+for SWSOLAR. Neither feed establishes a later event under the names checked.
+TV18BRDCST traded through 15 October 2024. [NSE suspended trading](https://nsearchives.nseindia.com/content/circulars/CML64466.pdf)
+for amalgamation the next day despite the absence of an action candidate.
+
+The 512 subjects produced 590 components. Seventy-three meetings appeared
+inside dividend descriptions and five rows carried a second dividend.
+The 448 dividend components comprise 247 unspecified cash payments, 194
+interim and seven special dividends. Comparing the sum as decimal text
+avoided false mismatches from binary floats. The [Vedanta declaration](https://www.vedantalimited.com/public/uploads/7186/Intimation-Declaration-of-3rd-interim-dividend.pdf)
+supplies INR 13 for the bare interim dividend description on 9 March 2022.
+The announcement was on 2 March and record date on 10 March.
+
+### Portfolio events
+
+These terms come from issuer or exchange documents. They are separate
+from the price-factor checks and do not establish portfolio valuations.
+
+- [Bharti Airtel](https://assets.airtel.in/teams/simplycms/web/docs/equity-rights-issue-faq-04102021.pdf) offered one share per 14. INR 530 was the premium, INR 535 the price and INR 133.75 the application payment. Exercise and later calls require a cash policy.
+- [Reliance](https://www.ril.com/sites/default/files/2024-08/RIL_ANNUALREPORT_2023-24.pdf#page=72) distributed one JFSL share per share. The scheme took effect on 1 July 2023, before the 20 July ex-date.
+- [Tata Motors](https://cv.tatamotors.com/assets/cv/files/2025-10/TML%20CV%20-%20Newspaper%20Advertisement.pdf) separated commercial vehicles one for one. Keep the passenger line and value the other holding separately.
+- [Vedanta](https://www.vedantalimited.com/uploads/shareholder-information/scheme-arrangement/VEDLSEIntimationRecordDate20April2026signed.pdf) specified one share each of VAML, TSPL, MEL and VISL per share. The 1 May 2026 effective and record dates differ from the 30 April ex-date.
+- [Mindtree into LTI](https://www.ltimindtree.com/wp-content/uploads/2022/11/LTI-and-Mindtree-receives-approval-of-NCLT.pdf), [INOX into PVR](https://nsearchives.nseindia.com/corporate/PVR_23022023152037_PVRReg30IntimationletterShareallotment.pdf), [Tata Coffee into Tata Consumer](https://www.tataconsumer.com/sites/g/files/gfwrlq316/files/2024-01/tcpl_sic_meeting_allotmentofshares_sd.pdf) and [TV18 into Network18](https://nsearchives.nseindia.com/corporate/NETWORK18_04102024175044_NW18EffectiveDateandRecordDateIntimation04102024.pdf) require separate position review. LTI and PVR retained their own trading lines. Mindtree and LTI were both selected, so blindly extending both would double-count exposure.
+
+Five splits and four bonuses passed the term and price checks. The
+[IEX annual report](https://nsearchives.nseindia.com/annual_reports/AR_24433_IEX_2023_2024_12072024115527.pdf#page=272)
+confirms two additional shares per existing share. Its factor is three,
+even though its action ID was stale. IRCTC and JUBLFOOD first showed their
+new ISIN one session after the split. MAZDOCK, NAUKRI and COFORGE showed
+it on the ex-date. The record date never sets the factor boundary.
+
 ## What remains
 
-- **Stage 6B.** Match the events to dated security histories, classify the
-  raw descriptions, resolve duplicates and check the terms of the five
-  splits, four bonuses, three demergers and one rights issue first.
 - **Adjustments.** Keep raw prices. Apply verified split and bonus factors
   only before the ex-date. Decide how to handle fractional volumes and
   other events. Initial returns exclude cash dividends.

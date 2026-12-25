@@ -12,9 +12,8 @@ Midcap 150 and Smallcap 250 contributes 20 stocks.
 - We can reproduce the stock list from the historical reports. We assume
   those reports were public by 19 December 2021. Their publication date
   remains unverified, so the selection carries a risk of look-ahead bias.
-- We have an inventory of possible corporate actions. Prices and volumes
-  are still unadjusted. We still need to establish event
-  ownership, adjust and check prices, export the series and build the backtester.
+- We audit [corporate actions](data/README.md#corporate-actions-and-dated-identities) against dated security histories.
+  Price adjustments, portfolio treatment, the price export and backtester remain open.
 
 The target period is 19 December 2020 through 18 December 2026. The first
 year provides indicator history before evaluation starts on

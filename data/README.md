@@ -254,6 +254,61 @@ publication. Review `isin_differs` against the snapshot and
 `outside_alias_period` against the recorded dates for a possible alias.
 A false flag alone cannot establish historical ownership.
 
+## Corporate actions and dated identities
+
+With the Stage 6A inventory in place, run from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.actions
+```
+
+This offline command needs the frozen universe, calendar, seven unadjusted
+price files, both TejHQ manifests, action and symbol files, NSE action CSV
+and the three original sample ZIPs used by [the comparison](#read-an-nse-zip-and-compare-sources).
+It verifies the pinned files and checks the inventory against the raw actions.
+The NSE export corroborates overlapping events by symbol, date and purpose
+including multiplicity. Missing counterparts stop publication. Differing
+reported record dates go to review.
+
+Read `data/processed/actions/current.json` once. Its `version` names the
+sibling directory containing these reports. Verify each file against the
+pointer's SHA-256 values. The writer publishes the pointer atomically under
+a lock after closing and checking the files. Old snapshots remain readable.
+
+| File | Contents |
+| --- | --- |
+| `historical_identity_map.csv` | Inclusive runs of reviewed sessions by frozen ISIN, actual symbol, identifier, series and status. Gaps have their own rows. |
+| `corporate_actions_normalized.csv` | One row per component. Key by provider file, one-based source row and component. The original subject and provider fields repeat across components. NSE reference numbers include the header. |
+| `corporate_actions_review.csv` | Open issues including portfolio decisions. |
+| `scheme_relationships.csv` | Supplemental merger evidence and terms. Never append successor prices to a predecessor. |
+| `outside_coverage.csv` | Original later NSE records held apart from the covered period. |
+| `corporate_actions_summary.json` | Input identifiers, coverage and separate counts for candidates, components and trading days by security. |
+
+The frozen ISIN is an internal key. The [history module](security_history.py)
+requires the expected dated symbol and ISIN, one unambiguous price row
+and a matching symbol-history interval. It checks both sides of ticker
+and identifier reuse. A gap stays empty. [Ownership checks](action_verification.py)
+use that line, historical identifiers and issuer evidence. Later spellings
+are retrospective labels. Do not expose the frozen list before evaluation,
+use these reports as announcement signals or trade on later confirmations.
+The phase column splits warm-up at the start and end of selection.
+
+[Parsing](action_terms.py) separates meetings, dividend subtypes and other
+actions before checking provider labels, cash totals, ratios and face values.
+Amounts are INR per share. For splits the factor is old face value divided
+by new face value. For bonuses it is one plus new shares per existing share.
+Only use rows with `eligible=True` as inputs to a future factor calculation.
+Require an open ex-date, resolved identity, consistent terms and adjacent
+EQ evidence. A factor times ex-close divided by previous close outside
+0.75 to 1.25 triggers review. This tolerance is a diagnostic choice.
+Dates never shift. Blank dates mean unknown or inapplicable.
+
+Conflicting same-day terms, revisions and cancellations require review.
+Exact repeated terms are retained and excluded from repeat application.
+Cash dividends, meetings and buybacks produce no price factor. Rights
+and distributions require portfolio decisions. See [material events](FINDINGS.md#portfolio-events).
+No adjusted series is written.
+
 ## Read an NSE ZIP and compare sources
 
 For one original report, pass its path and expected trading day to the

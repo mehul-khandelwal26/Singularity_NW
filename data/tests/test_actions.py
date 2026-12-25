@@ -1,0 +1,172 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from data import actions, security_history
+from data.action_terms import parse
+from data.action_verification import assess, reconcile, structured
+
+DAY = date(2022, 1, 5)
+DAYS = [DAY - timedelta(days=1), DAY, DAY + timedelta(days=1)]
+ID = "INE123A01012"
+
+
+def sample():
+    history = [dict(symbol="ABC", isin=ID, valid_from=DAYS[0], valid_to=DAYS[-1])]
+    rows = []
+    for day in DAYS:
+        rows.append(dict(symbol="ABC", isin=ID, date=day, close=300 if day < DAY else 100,
+                         series="EQ"))
+    return history, rows
+
+
+def evaluate(subject="Bonus 2:1", **updates):
+    history, rows = sample()
+    daily, _ = security_history.build({"ABC": ID}, history, DAYS, rows)
+    row = dict(symbol="ABC", isin=ID, snapshot_isins=ID, type="bonus",
+               raw_subject=subject, ex_date=DAY, record_date=DAYS[-1])
+    row.update(updates)
+    return list(assess(row, "ABC", "ABC", history, DAYS, daily))[0]
+
+
+@pytest.mark.parametrize("text,factor", [
+    ("Face Value Split from Rs. 10 to INR 2", 5),
+    ("Consolidation from 2 to 10", Fraction(1, 5)),
+    ("Bonus 2 : 1", 3), ("BONUS 1/1", 2), ("Bonus 1 for 2", Fraction(3, 2)),
+])
+def test_exact_factors(text, factor):
+    assert parse(text)[0]["factor"] == factor
+
+
+@pytest.mark.parametrize("text", ["Bonus 1:0", "Bonus -2:1", "Bonus 1:2:3",
+                                  "Bonus 0:1", "Split from 10 to 0", "Unknown", ""])
+def test_bad_terms(text):
+    assert parse(text)[0]["issue"]
+
+
+def test_multiple_actions_and_exact_total():
+    parts = parse("AGM/Final Dividend Rs. 0.35 & Special Div INR 2")
+    assert [p["subtype"] for p in parts] == ["AGM", "final", "special"]
+    assert parts[1]["cash"] == Decimal("0.35")
+    assert not structured({"cash_amount": 2.35}, parts)
+    assert structured({"cash_amount": 2}, parts)
+    assert parse("Interim dividend 25%")[0]["cash"] is None
+
+
+def test_rights_price_and_premium_are_separate():
+    item = parse("Rights 1:14 @ Rs 535")[0]
+    assert item["ratio"] == "1:14" and item["subscription"] == 535
+    assert item["factor"] is None
+    premium = parse("Rights 1:14 @ Premium Rs 530")[0]
+    assert premium["premium"] == 530 and premium["subscription"] is None
+
+
+@pytest.mark.parametrize("text,kind", [("Demerger", "demerger"), ("Amalgamation", "merger"),
+                                        ("Spin-off", "demerger"), ("Capital Reduction", "capital_reduction")])
+def test_portfolio_only(text, kind):
+    item = evaluate(text, type=kind)
+    assert item["status"] == "portfolio" and not item["eligible"]
+
+
+def test_dates_and_source_conflicts():
+    item = evaluate()
+    assert item["eligible"] and item["record_date"] != item["ex_date"]
+    for changes in (dict(ex_date=None), dict(ex_date=DAY + timedelta(days=5)),
+                    dict(record_date=DAYS[0]), dict(ratio_num=1, ratio_den=1),
+                    dict(isin="INE456B01011"), dict(type="split")):
+        assert not evaluate(**changes)["eligible"]
+    assert not evaluate("Cancelled bonus 2:1")["eligible"]
+    assert not evaluate("Revised bonus 2:1")["eligible"]
+    assert not evaluate("Bonus 2:1 / split from 10 to 5")["eligible"]
+    assert not evaluate(record_date="not a date")["eligible"]
+    assert not evaluate(symbol="FAKE")["eligible"]
+
+
+def test_reference_is_evidence_not_a_second_event(tmp_path, monkeypatch):
+    path = tmp_path / "nse.csv"
+    path.write_text("SYMBOL,SERIES,EX-DATE,PURPOSE,RECORD DATE\n"
+                    "ABC,EQ,01-Jan-2024,Bonus 2:1,02-Jan-2024\n"
+                    "ABC,EQ,02-Nov-2026,Dividend,-\n")
+    monkeypatch.setattr(actions, "NSE", path)
+    matches, outside = actions.references({"ABC"})
+    assert list(matches.values()) == [[(2, "2024-01-02")]]
+    assert len(outside) == 1 and outside[0]["status"] == "outside coverage"
+    assert not evaluate(nse_record_date="2022-01-07")["eligible"]
+
+
+def test_cancellation_holds_original():
+    first = evaluate()
+    cancelled = evaluate("Bonus 2:1 withdrawn")
+    reconcile([first, cancelled])
+    assert not first["eligible"] and not cancelled["eligible"]
+
+
+def test_duplicates_and_conflicts():
+    first = evaluate()
+    duplicate = first.copy()
+    meeting = evaluate("AGM", type="agm")
+    reconcile([first, duplicate, meeting])
+    assert first["eligible"] and duplicate["status"] == "duplicate"
+    assert meeting["status"] == "no adjustment"
+    other = evaluate("Bonus 1:1")
+    reconcile([first, other])
+    assert not first["eligible"] and not other["eligible"]
+
+
+def test_rename_and_split_boundaries():
+    expected = security_history.expected
+    assert expected("LTI", ID, date(2022, 12, 2))[0] == "LTI"
+    assert expected("LTI", ID, date(2022, 12, 5))[0] == "LTIM"
+    assert expected("LTI", ID, date(2026, 2, 27))[0] == "LTM"
+    assert expected("IRCTC", "INE335Y01020", date(2021, 10, 28))[1] == "INE335Y01012"
+    assert expected("IRCTC", "INE335Y01020", date(2021, 10, 29))[1] == "INE335Y01020"
+
+
+@pytest.mark.parametrize("problem", ["reuse", "gap", "overlap", "wrong alias", "duplicate"])
+def test_identity_requires_both_sources(problem):
+    history, rows = sample()
+    if problem == "reuse":
+        rows[1]["isin"] = "OTHER"
+    elif problem == "gap":
+        rows.pop(1)
+    elif problem == "overlap":
+        history.append(dict(history[0], symbol="XYZ"))
+    elif problem == "wrong alias":
+        rows[1]["symbol"] = "XYZ"
+    else:
+        rows.append(rows[1])
+    daily, _ = security_history.build({"ABC": ID}, history, DAYS, rows)
+    assert daily["ABC", DAY]["status"] == "review"
+
+
+def test_series_and_future_observations():
+    history, rows = sample()
+    rows[-1]["series"] = "BE"
+    baseline, intervals = security_history.build({"ABC": ID}, history, DAYS, rows)
+    assert [i["series"] for i in intervals] == ["EQ", "BE"]
+    rows[-1]["isin"] = "OTHER"
+    changed, _ = security_history.build({"ABC": ID}, history, DAYS, rows)
+    assert baseline["ABC", DAY] == changed["ABC", DAY]
+
+
+def test_publication_failure_preserves_snapshot(tmp_path, monkeypatch):
+    root = tmp_path / "processed"
+    inputs = [tmp_path / "universe.csv", tmp_path / "raw"]
+    for path in inputs:
+        path.write_bytes(b"unchanged")
+    tables = {"events": [{"symbol": "ABC"}]}
+    first = actions.publish(root, tables, {})
+    assert actions.publish(root, tables, {}) == first
+    pointer = (root / "current.json").read_bytes()
+
+    def interrupt(*args):
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(OSError):
+        actions.publish(root, tables, {"changed": True})
+    assert (root / "current.json").read_bytes() == pointer
+    assert all(path.read_bytes() == b"unchanged" for path in inputs)

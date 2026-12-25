@@ -38,7 +38,7 @@ read only covers available rows. The pinned files end on 30 October 2026.
 checks in D03 and D08–D11.
 
 [Archive tests](tests/test_validator.py) cover the current daily checks.
-Identity checks cover the 60-session snapshot window. Longer histories remain open.
+The selection reader covers 60 sessions. The retrospective map checks all available sessions, including series changes and missing rows.
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
@@ -69,15 +69,18 @@ duplicate events, series conflicts and cached file integrity (D03, D08,
 D09, D13). The inventory preserves possible aliases outside their observed
 dates for review and never treats a purpose match as a verified factor.
 
-The inventory is implemented. All adjustment work is planned. The initial return series will cover
+[Action tests](tests/test_actions.py) cover dated aliases, ticker reuse, gaps,
+series changes, exact terms, conflicts and interrupted publication (D03,
+D05, D08, D12-D16, D25). See [the workflow](README.md#corporate-actions-and-dated-identities).
+The factor audit is implemented. Applying adjustments remains planned. The initial return series will cover
 splits and bonuses and exclude cash dividends.
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
-| D12 | Splits and bonuses create artificial price jumps. | Apply verified share factors cumulatively only before each ex-date. Divide OHLC and multiply volume. Document fractional volumes. Check a real split, bonus issues, multiple actions and ex-date boundaries. |
-| D13 | Dividends, rights, mergers, demergers, spin-offs and buybacks can require different treatment. | The inventory retains source text, provider labels and ex-dates. Review official terms and keep unresolved actions separate. Never guess factors. |
-| D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | The overlap check counts duplicate descriptions. Versioning by identity, terms and date remains planned. Apply each once and rebuild affected history from raw prices after corrections. |
-| D15 | An ambiguous description can lead to an incorrect adjustment. | The raw description is retained. Classification still needs official notices. A price jump alone cannot establish an action. |
+| D12 | Splits and bonuses create artificial price jumps. | The parser checks face values and bonus entitlements against structured terms and nearby prices. The next step is to apply factors cumulatively only before each ex-date. Divide OHLC and multiply volume. Document fractional volumes. Check a real split, bonus issues, multiple actions and ex-date boundaries. |
+| D13 | Dividends, rights, mergers, demergers, spin-offs and buybacks can require different treatment. | Normalized rows retain source text, labels and ex-dates. Rights, mergers and demergers have no automatic price factor. Review official terms and keep unresolved actions separate. Never guess factors. |
+| D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | NSE corroboration stays on the provider row. Exact duplicates are excluded and competing terms or withdrawal notices require review. Versioning by identity, terms and date remains planned. Apply each once and rebuild affected history from raw prices after corrections. |
+| D15 | An ambiguous description can lead to an incorrect adjustment. | The raw description is retained. The parser splits compound subjects. Ambiguities need review against notices. A price jump alone cannot establish an action. |
 | D16 | Multiple adjustment conventions can lead to double adjustment. | Record the price and volume basis, inputs and factors. Compare equivalent series and keep the raw history reproducible. |
 
 ## Selection, comparison and publication
