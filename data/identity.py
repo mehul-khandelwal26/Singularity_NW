@@ -32,7 +32,7 @@ CESC_SPLIT = Change("CESC", "INE486A01013", "INE486A01021",
                    "https://www.nseindia.in/companies-listing/corporate-filings-actions?symbol=CESC&tabIndex=equity",
                    kind="split", approved=True, identity_source=CESC_EVIDENCE)
 
-CHANGES = {
+ORIGINAL_CHANGES = {
     "ANGELONE": Change("ANGELBRKG", "INE732I01013", "INE732I01013",
                        date(2021, 11, 11), date(2021, 11, 11),
                        "https://www.steelcitynettrade.com/Circulars/Change%20in%20name%20and%20symbol%20of%20Angel%20Broking%20Limited.pdf",
@@ -51,6 +51,16 @@ CHANGES = {
                       "https://www.moneycontrol.com/company-facts/kprmill/splits/M15/",
                       kind="split"),
 }
+
+
+# Team decision for these exact transitions only. Keep the earlier
+# configuration so the sensitivity report can replay the original review.
+COMBINED = {}
+for symbol in ("AFFLE", "IRCTC", "KPRMILL"):
+    COMBINED[symbol] = ORIGINAL_CHANGES[symbol]._replace(
+        approved=True, identity_source="data/README.md#split-evidence"
+    )
+CHANGES = {**ORIGINAL_CHANGES, **COMBINED}
 
 
 def check_event(ticker, change, sessions):
@@ -74,6 +84,10 @@ def check_event(ticker, change, sessions):
         observed_position = ordered.index(change.first_new_identity)
         if observed_position != effective_position + 1:
             raise ValueError(f"Unexpected split date relationship: {ticker}")
+        if change.approved and ticker in COMBINED:
+            if change.approved is not True or change != COMBINED[ticker]:
+                raise ValueError(f"Invalid split configuration: {ticker}")
+            return
         if change.approved and (change.approved is not True or change != CESC_SPLIT):
             raise ValueError(f"Invalid split configuration: {ticker}")
         if change.approved and (not change.identity_source or change.identity_source != CESC_EVIDENCE):
@@ -124,7 +138,8 @@ def history_status(check, change, missing):
     if missing:
         return "review"
     if change:
-        if change.approved is True and change == CESC_SPLIT and check["review"] == "ISIN change":
+        approved_split = change == CESC_SPLIT or change == COMBINED.get(check["ticker"])
+        if change.approved is True and approved_split and check["review"] == "ISIN change":
             return "verified split"
         if (change.kind == "rename" and change.approved is True
                 and check["review"] == "shared ISIN"
@@ -136,7 +151,7 @@ def history_status(check, change, missing):
     return "unchanged"
 
 
-def resolve(members, observations, sessions):
+def resolve(members, observations, sessions, *, replay_original=False):
     """Return original rows keyed by snapshot ticker, excluding unresolved histories."""
     groups = {ticker: [] for ticker in members}
     checks = audit(members, group_candidates(members, observations, groups), sessions)
@@ -146,6 +161,8 @@ def resolve(members, observations, sessions):
         ticker = check["ticker"]
         history = groups[ticker]
         change = CHANGES.get(ticker)
+        if replay_original and ticker in COMBINED:
+            change = ORIGINAL_CHANGES[ticker]
         if change:
             check_change(ticker, change, history, sessions)
 

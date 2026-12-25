@@ -53,7 +53,7 @@ def test_third_alias_requires_review():
 
 
 @pytest.mark.parametrize("ticker", ["IRCTC", "AFFLE", "KPRMILL"])
-def test_split_dates_are_distinct_and_history_is_held(ticker):
+def test_approved_split_and_original_review(ticker):
     change = CHANGES[ticker]
     member = {ticker: {"ticker": ticker, "close": Decimal(10)}}
     first = OLD._replace(ticker=ticker, date=change.effective, isin=change.old_isin)
@@ -61,6 +61,10 @@ def test_split_dates_are_distinct_and_history_is_held(ticker):
     rows = [first, second, second._replace(date=CUTOFF)]
     histories, report = resolve(member, rows, {row.date for row in rows})
     assert report[0]["effective"] < report[0]["first_new_identity"]
+    assert report[0]["linked_eq"] == 3
+    assert histories[ticker] == rows
+    assert report[0]["status"] == "verified split"
+    histories, report = resolve(member, rows, {row.date for row in rows}, replay_original=True)
     assert report[0]["linked_eq"] is None
     assert ticker not in histories
 
@@ -156,7 +160,7 @@ def test_cesc_requires_exact_evidence_and_consecutive_sessions(monkeypatch):
 
 @pytest.mark.parametrize("ticker", ["AFFLE", "IRCTC", "KPRMILL"])
 def test_split_approval_alone_cannot_bypass_evidence(ticker):
-    change = CHANGES[ticker]._replace(approved=True)
+    change = CHANGES[ticker]._replace(approved=True, identity_source="")
     days = {change.effective, change.first_new_identity, CUTOFF}
     with pytest.raises(ValueError, match="Invalid split configuration"):
         check_event(ticker, change, days)

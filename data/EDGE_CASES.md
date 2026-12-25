@@ -54,7 +54,7 @@ Identity checks cover the 60-session snapshot window. Longer histories remain op
 | D02 | A suspension, halt, delisting or long inactivity interrupts trading. | Planned. Record status and effective dates, preserve genuine history and keep the original cohort. Distinguish security events from missing files. |
 | D03 | A security moves between EQ and BE or another series. | The snapshot audit counts EQ, BE, BZ and absent sessions separately and stops on an unknown constituent series. Dated series transitions and export eligibility remain open. |
 | D05 | A security is missing from an otherwise valid report. | Planned. Check listing, suspension, delisting, series, trading activity and source coverage. Keep unexplained gaps open. Never invent or forward-fill prices or volumes. |
-| D08 | Tickers change or get reused, and ISINs can change. | The snapshot audit keeps each spelling separate. The identity reader links the approved Angel rename and CESC split after checking both sides. Unexplained gaps and unknown changes require review. Full date coverage alone cannot establish continuity. |
+| D08 | Tickers change or get reused, and ISINs can change. | The snapshot audit keeps each spelling separate. The identity reader links the approved Angel rename and four splits after checking both sides. Unexplained gaps and unknown changes require review. Full date coverage alone cannot establish continuity. |
 | D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. TejHQ rows are sorted by date before validation across batches. Cross-source matches are allowed. Comparison and conflict quarantine are planned. |
 | D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
 | D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Partial. Open and close must lie within the daily range. Zero volume alone is allowed. Review zero volume and moves of ±20% or more against actions and gaps before drawing conclusions. Cross-day flags are planned. |
@@ -64,7 +64,7 @@ Identity checks cover the 60-session snapshot window. Longer histories remain op
 [Identity tests](tests/test_identity.py) cover gaps, overlapping tickers
 and rename approval (D08). They also check the event dates against the
 observed ISIN transitions for AFFLE, CESC, IRCTC and KPRMILL (D12).
-Only CESC has verified ISIN pairing. AFFLE, IRCTC and KPRMILL remain under review.
+CESC has a direct pairing notice. AFFLE, IRCTC and KPRMILL use [combined evidence](README.md#split-evidence).
 
 [Liquidity tests](tests/test_liquidity.py) check that BE and BZ days stay
 out of the median, observed EQ zeros count, missing sessions cannot become
@@ -87,7 +87,7 @@ splits and bonuses and exclude cash dividends.
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
-| D17 | Using later information can introduce survivorship or look-ahead bias. | Record the 30 November 2021 constituent snapshot separately from publication evidence. Check availability before evaluation. Escalate late, missing or uncertain evidence to the team. Never replace a member based on later performance or disappearance. |
+| D17 | Using later information can introduce survivorship or look-ahead bias. | The fixed cohort assumes the 30 November 2021 snapshot was available before evaluation. Publication remains unverified. [Universe tests](tests/test_universe.py) check that the warning survives export. Never replace a member based on later performance or disappearance. |
 | D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. All 5,252 rows matched on three dates. Broader sampling and independent review remain open. |
 | D25 | An interrupted build could leave inconsistent prices and metadata. | Each constituent audit writes a unique temporary CSV before replacing the previous file. Publishing prices and metadata together remains planned. |
 

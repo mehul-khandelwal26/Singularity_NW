@@ -138,7 +138,7 @@ def main():
     members = read_snapshot(args.archive)
     sessions = identity.selection_sessions()
     observations = list(tejhq.read_observations(START, CUTOFF))
-    histories, checks = identity.resolve(members, observations, sessions)
+    histories, checks = identity.resolve(members, observations, sessions, replay_original=True)
     metrics = liquidity.measure(histories, checks)
     baseline = selection.preview(members, metrics, checks)
     medians = hypothetical_metrics(checks, observations, sessions)

@@ -396,7 +396,7 @@ ticker are evidence for review and never contribute to coverage.
 
 The snapshot date is 30 November. The PDFs record creation on 1 December.
 We have no publication timestamp proving availability before evaluation.
-Resolve this and the identity flags before freezing the 60 stocks.
+The fixed cohort assumes the snapshot was available before evaluation.
 
 ## Check identity changes in the November snapshot
 
@@ -428,7 +428,7 @@ pairs INE486A01013 and INE486A01021. It specifies 20 September for the
 change and says the new ISIN applies to trades from the 17 September
 ex-date. TejHQ still shows the old ISIN on 17 September. The linked
 history preserves that row and uses the new ISIN from 20 September.
-AFFLE, IRCTC and KPRMILL still need evidence pairing their identifiers.
+The team accepted the three other links using [combined evidence](#split-evidence).
 The next-session check uses trading days and applies only to these four
 events. The KPRMILL ex-date still uses a secondary source.
 
@@ -439,10 +439,7 @@ predecessor when both ticker and ISIN differ.
 
 `history_complete` means every planned date has a row in EQ, BE or BZ.
 Check `status` separately. The pinned data has 495 unchanged histories,
-one verified rename, one verified split and three splits under review.
-The three have complete date coverage, but their linked EQ, BE and BZ
-counts stay blank and the
-reader excludes them from resolved histories. A zero series count means
+one verified rename and four accepted splits. A zero series count means
 a resolved history had no rows in that series.
 
 This check covers only 2 September through 30 November 2021. It makes
@@ -467,9 +464,9 @@ Review cases have blank counts and medians. A resolved ticker with no EQ
 days has a count of zero and a blank median. The calculation rejects
 duplicate, missing or unexpected dates in a resolved history.
 
-The pinned snapshot yielded 496 medians across 497 resolved histories.
+The pinned snapshot yielded 499 medians across 500 resolved histories.
 JSWENERGY had 60 BE days. The counts with at least 60, 57 and 54 EQ
-sessions were 478, 478 and 482 respectively. These are comparisons only.
+sessions were 480, 480 and 485 respectively. These are comparisons only.
 This step does not rank stocks or freeze the universe.
 
 ## Preview the 60 stocks
@@ -502,17 +499,40 @@ of group counts. It stops if the constraints cannot be met. A failed run
 leaves the previous preview intact.
 
 The preview rejects a different snapshot date or conflicting identity
-and liquidity checks. In the pinned run, 478 of 500 candidates qualified.
+and liquidity checks. In the pinned run, 480 of 500 candidates qualified.
 The 20 picks per index had liquidity rank sums of 80 (NIFTY 100),
-58 (Midcap 150) and 65 (Smallcap 250). These results are provisional.
+57 (Midcap 150) and 65 (Smallcap 250). These results are provisional.
 The industry cap can leave gaps in the selected ranks within a group.
 
-AFFLE, IRCTC and KPRMILL still need identity evidence. Verify when the
-snapshot became public and rerun after resolving those cases. A fixed
-cohort can miss later listings. Do not replace stocks based on later returns
-or disappearance.
+## Fixed universe
 
-## Review unresolved splits before freezing
+From the repository root run the following with the pinned TejHQ file available.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.universe data/raw/indices_dataNov2021.zip
+```
+
+This recalculates the selection from the inputs and writes the 60 selected
+rows to the Git-ignored `data/universe.csv`. A rerun accepts an identical
+file and refuses to overwrite a different cohort. Refresh older audit
+CSVs separately with the identity, liquidity and selection commands.
+Keep this cohort fixed even if a stock later disappears. It excludes later
+listings and stocks without full EQ history during selection.
+
+The November reports were created on 1 December 2021. We assume they were
+available by 19 December 2021, when evaluation begins. We could not verify
+publication by then. This creates possible look-ahead bias. The rows retain
+`publication=unverified` even though the membership is fixed.
+
+## Split evidence
+
+The team accepted AFFLE, IRCTC and KPRMILL using the issuer filings,
+split announcements, two original November reports and six transition
+archives from [Papyrus Library](https://www.papyruslibrary.org/nsedata/zips/).
+The mirror copies matched TejHQ across 9,557 EQ rows on 24 and 27 September,
+7 and 8 October, and 28 and 29 October 2021. Their origin was not directly
+authenticated with NSE. They stay outside the accepted exchange cache.
+This decision links histories only. Prices and volumes are still unadjusted.
 
 Run the comparison with the same index ZIP, the pinned 2021 Parquet file
 and the original 4 and 30 November 2021 NSE reports in the cache or inbox.
@@ -540,17 +560,15 @@ The command checks the later IDs against both November NSE reports and
 the observed transition dates against the pinned TejHQ rows. Both NSE
 reports postdate all three splits. They cannot establish the first trading
 date for each new identifier. We still lack a notice explicitly pairing
-the identifiers for each split. All three histories stay under review.
+the identifiers for each split. The comparison replays the earlier decision to hold all three out.
 
 Open `data/processed/selection_review_20211130.csv` for the differences
 from the provisional selection under all eight combinations. Each scenario
 keeps the original weight groups, 60 EQ session minimum and industry limit.
 The comparison cannot approve a link or publish the final universe.
 
-Each row compares its picks with the current provisional selection. All
+Each row compares its picks with the original pre-approval selection. All
 eight scenarios share 58 securities. AFFLE has only 54 EQ sessions and
 KPRMILL would rank 20th in its group. Only the IRCTC assumption changes
 the result. IRCTC and TATACHEM enter, while INDHOTEL and SRF leave.
-The November index archive also needs dated
-evidence of public availability before evaluation. PDF creation timestamps
-alone do not establish that date.
+The fixed cohort uses the result with all three links accepted.
