@@ -72,6 +72,11 @@ zeros and a split leaves traded value unchanged (D03, D05, D12).
 
 ## Corporate actions and adjustments
 
+[Action source tests](tests/test_action_sources.py) cover alias dates,
+duplicate events, series conflicts and cached file integrity (D03, D08,
+D09, D13). The inventory preserves possible aliases outside their observed
+dates for review and never treats a purpose match as a verified factor.
+
 All adjustment work is planned. The initial return series will cover
 splits and bonuses and exclude cash dividends.
 

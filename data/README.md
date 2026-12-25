@@ -572,3 +572,40 @@ eight scenarios share 58 securities. AFFLE has only 54 EQ sessions and
 KPRMILL would rank 20th in its group. Only the IRCTC assumption changes
 the result. IRCTC and TATACHEM enter, while INDHOTEL and SRF leave.
 The fixed cohort uses the result with all three links accepted.
+
+## Corporate action inventory
+
+Start with the frozen local universe. Copy the NSE corporate action export
+into `data/raw/` and run from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.action_sources --download --nse-csv data/raw/CF-CA-equities-15-12-2023-to-19-12-2026.csv
+```
+
+The command fetches seven yearly NSE action files and the NSE symbol history
+from the same TejHQ revision as the prices. It checks sizes and SHA-256
+before saving files under `data/raw/corporate_actions/`. Rerun without
+`--download` for offline use. A missing CSV argument skips the comparison.
+The manifest leaves retrieval time blank for existing files of unknown origin.
+
+Inspect `data/processed/action_candidates.csv`. The inventory covers 19 December
+2020 through 30 October 2026. It retains the provider's labels and original
+text. A ticker match or possible alias only identifies a candidate. An ISIN
+difference can reflect a corporate action or a stale identifier. Check the
+security traded on the event date before applying any factor.
+
+The CSV comparison counts duplicates and compares ticker, ex-date and
+trimmed, case-insensitive purpose from 15 December 2023 through the cutoff.
+It does not verify amounts, record dates, historical ownership or factors.
+The two sources can share upstream data. A stock with no matching rows
+still needs a coverage check. No prices or volumes change in this step.
+
+The pinned run found 483 snapshot-ticker rows and 29 possible alias rows.
+Of these 512 candidates, 147 differ from the November 2021 ISIN. The
+`outside_alias_period` flag marks 19 alias events outside the symbol's
+recorded dates. Keep those events for review. A false flag alone does
+not establish ownership. JUSTDIAL, SWSOLAR and TV18BRDCST had no candidates.
+
+All 248 overlapping rows matched. The comparison stops on non-EQ series
+for a candidate symbol in the overlap. Nine more NSE rows for these
+symbols fall after the provider cutoff and need separate review.

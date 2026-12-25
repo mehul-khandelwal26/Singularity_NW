@@ -8,7 +8,7 @@ must obtain their own copies under the applicable terms.
 | Source | What we use | Terms and attribution |
 | --- | --- | --- |
 | [National Stock Exchange of India (NSE)](https://www.nseindia.com/all-reports) | Original cash-market Bhavcopies for comparison and permitted gap checks | [Website terms](https://www.nseindia.in/static/nse-terms-of-use) and [data policy](https://www.nseindia.in/static/market-data/nse-data-policy) |
-| [TejHQ Indian Markets](https://huggingface.co/datasets/tejhq/indian-markets/tree/main/nse) | Yearly unadjusted NSE Parquet files derived from Bhavcopies | [Dataset description and licence notes](https://huggingface.co/datasets/tejhq/indian-markets/blob/main/README.md) |
+| [TejHQ Indian Markets](https://huggingface.co/datasets/tejhq/indian-markets/tree/main/nse) | Unadjusted NSE prices, NSE action records and symbol history | [Dataset description and licence notes](https://huggingface.co/datasets/tejhq/indian-markets/blob/main/README.md) |
 
 TejHQ describes personal and research use as free and says it cannot
 grant exchange rights. Its code licence does not cover the data. Our
