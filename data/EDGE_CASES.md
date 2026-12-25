@@ -75,12 +75,16 @@ D05, D08, D12-D16, D25). See [the workflow](README.md#corporate-actions-and-date
 [Adjustment tests](tests/test_adjustments.py) cover D12–D17 and D26,
 including historical cutoffs, missing bars, damaged inputs and failed
 publication. [Real comparisons](FINDINGS.md#share-unit-checks) cover
-ordinary splits and bonuses. Portfolio accounting remains open.
+ordinary splits and bonuses. [Portfolio tests](tests/test_portfolio_events.py)
+cover D13–D17 and D26, including optional rights, delayed credit, conflicting
+terms, replay under renamed labels, swapped ISINs, dated aliases, future
+catalogue errors, late disclosures and interrupted publication.
+Portfolio accounting remains open.
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
 | D12 | Splits and bonuses create artificial price jumps. | Verified factors divide OHLC and multiply volume strictly before the ex-date. Products and fractional volumes are exact. Reverse splits and sequential actions have synthetic coverage. |
-| D13 | Dividends, rights, mergers, demergers, spin-offs and buybacks can require different treatment. | Normalized rows retain source text, labels and ex-dates. Rights, mergers and demergers have no automatic price factor. Review official terms and keep unresolved actions separate. Never guess factors. |
+| D13 | A distribution or conversion can change holdings without a price factor. | [Portfolio events](README.md#portfolio-events) retain original and resulting identities, exact claims and fractions. Rights and buybacks are optional. Dividend cash is excluded. Require evidence of credit and trading admission. A price for the surviving company cannot establish delivery. Settlement, valuation and execution remain open. |
 | D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | Exclude exact duplicates. Scope clear cancellations to their event family and hold ambiguous notices for review. [Action tests](tests/test_actions.py) cover a withdrawn dividend alongside a share change. Rebuild from raw prices after corrections. Historical notice versions remain unavailable. |
 | D15 | An ambiguous description can lead to an incorrect adjustment. | Keep the subject and parse its components. Hold simultaneous share changes across notices for review. An independent cash dividend can coexist. A price jump alone cannot establish an action. |
 | D16 | Multiple adjustment conventions can lead to double adjustment. | Start from verified raw bars, reject adjusted inputs and stale audit snapshots, and check the serialized results against source terms and prices. |

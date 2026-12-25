@@ -398,6 +398,92 @@ Never feed it to a historical strategy.
 The [verification pass](adjustment_checks.py) rereads the raw files and
 checks every exported observation. See [real examples](FINDINGS.md#share-unit-checks).
 
+## Portfolio events
+
+Run the [offline catalogue](portfolio_events.py) after publishing the
+full-cutoff action audit and share adjustments.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.portfolio_events
+```
+
+The command checks the two input versions and reconciles issuer terms
+against their action components or scheme relationships. A reference
+to the same transaction in another source supplies evidence only.
+The [terms](portfolio_terms.py) and [source register](portfolio_evidence.csv)
+are reviewed inputs. Update them together when an issuer corrects a notice.
+Document dates with only a month or reporting period are supporting
+references and cannot release terms for a simulation.
+
+For a retrospective calculation, pass a whole number of shares already
+eligible on the record date. The calculation never creates positions.
+
+```python
+from data.entitlements import entitlements
+from data.portfolio_terms import SCHEMES
+
+offer = next(event for event in SCHEMES if event.origin == "BHARTIARTL")
+claims = entitlements(offer, 100, choice="subscribe")
+```
+
+Leaving the election unset returns a right with no assumed payment.
+`subscribe` requests all basic whole rights. `sell` and `decline` leave
+the subscription unexercised. No proceeds, fill or credit are assumed.
+All cash amounts are INR. A call is due from eligible partly paid holders
+on the separate call record date. Never add that amount a second time
+to the subscription commitment.
+
+Each legal leg carries a gross Fraction, whole units, remainder and policy.
+Keep fractions with their own leg until settled. `combine_claims` groups
+mandatory gross claims by resulting ISIN and retains each event and leg.
+Consolidate eligible lots per origin before calling it. Existing holdings
+in a survivor remain separate. An ISIN received outside the cohort does
+not expand the strategy universe.
+
+### Historical use
+
+Use `data.portfolio_events.events_as_of(day)` with a Python date. It returns
+a cumulative list of record-date terms and separately dated call notices.
+Use the event ID once per eligible origin. The ID includes the original
+ISIN, record date and category. Each term pairs a stable `leg_id` with its
+ratio. Never change the ID when editing a display label. Use the
+later of the record date and the day after the selected terms disclosure.
+An early proposal alone cannot release final terms. The call notice can
+appear before its own record date and does not establish who owes cash.
+This query validates only disclosed terms for eligible dates. Full validation
+of the catalogue and evidence runs during publication. The query omits
+retrospective delivery details, future tickers, prices
+and settlement outcomes. Absence of terms does not clear an economic
+boundary flagged by the share history. Hold valuation for review.
+
+The full catalogue and calculations above are for research. For simulation
+use only dated terms, evidence of actual credit and trading admission, and
+a current observation. `received_line_available` checks those minimum dates
+and a supplied suspension. A separate series and execution policy is still
+required. No receipt, disposal, tax, dividend or buyback is booked here.
+
+### Local reports
+
+Follow `data/processed/portfolio/current.json` to the version and checksums.
+Blank dates and prices are unknown or inapplicable. Do not fill them with zero.
+
+| Report | Use |
+| --- | --- |
+| `portfolio_events.csv`, `portfolio_event_review.csv` | Origin, continuation, last trade, boundary, legal dates, disclosure and open decisions |
+| `security_relationships.csv`, `entitlement_rules.csv` | Join by `event_id` and `leg_id` for resulting identities, exact ratios, fractional treatment and delivery restrictions |
+| `rights_offers.csv`, `payment_calls.csv` | Optional subscriptions, separate instruments, trading windows, application payments and subsequent obligations |
+| `supporting_securities.csv` | One line per ISIN with market coverage, first observed series, first EQ, quoted prices and missing sessions |
+| `price_discovery.csv` | Parent close before the ex-date less its ex-date open. Diagnostic only |
+| `retained_notices.csv` | Dividend, voluntary buyback and review references back to the original components |
+| `evidence.csv`, `portfolio_event_summary.json` | Dated document links, reasoning, input digests, versions and counts |
+
+The price check starts at listing for new lines, at the trading window for
+rights, and at issue or record for existing lines without separate admission
+evidence. The earliest window wins when several legs use one ISIN. Existing
+market quotes do not prove that a newly allotted lot was available.
+Each observed ticker must agree with its ISIN and dated rename history.
+See [historical findings](FINDINGS.md#portfolio-events).
+
 ## Read an NSE ZIP and compare sources
 
 For one original report, pass its path and expected trading day to the
@@ -555,5 +641,5 @@ alone cannot establish closure or a publication delay.
 ## Review and attribution
 
 Codex assisted with the downloader, readers, validation, comparison,
-selection, action audit, adjustments, tests and documentation. Follow the
+selection, action audit, adjustments, portfolio rules, tests and documentation. Follow the
 [independent review workflow](EDGE_CASES.md#reviewing-changes).

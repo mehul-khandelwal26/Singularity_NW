@@ -14,7 +14,10 @@ Midcap 150 and Smallcap 250 contributes 20 stocks.
   remains unverified, so the selection carries a risk of look-ahead bias.
 - We audit [corporate actions](data/README.md#corporate-actions-and-dated-identities) against dated security histories.
   We can [adjust prices and volume](data/README.md#share-adjustments) for verified splits and bonuses through a chosen date.
-  Portfolio treatment, the final price export and the backtester remain open.
+- We can calculate [portfolio entitlements](data/README.md#portfolio-events)
+  for hypothetical holdings and check prices for securities received outside
+  the original universe. Position accounting, valuation, the final price
+  export and the backtester remain open.
 
 The target period is 19 December 2020 through 18 December 2026. The first
 year provides indicator history before evaluation starts on

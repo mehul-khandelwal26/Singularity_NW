@@ -333,6 +333,63 @@ from the price-factor checks and do not establish portfolio valuations.
 - [Vedanta](https://www.vedantalimited.com/uploads/shareholder-information/scheme-arrangement/VEDLSEIntimationRecordDate20April2026signed.pdf) specified one share each of VAML, TSPL, MEL and VISL per share. The 1 May 2026 effective and record dates differ from the 30 April ex-date.
 - [Mindtree into LTI](https://www.ltimindtree.com/wp-content/uploads/2022/11/LTI-and-Mindtree-receives-approval-of-NCLT.pdf), [INOX into PVR](https://nsearchives.nseindia.com/corporate/PVR_23022023152037_PVRReg30IntimationletterShareallotment.pdf), [Tata Coffee into Tata Consumer](https://www.tataconsumer.com/sites/g/files/gfwrlq316/files/2024-01/tcpl_sic_meeting_allotmentofshares_sd.pdf) and [TV18 into Network18](https://nsearchives.nseindia.com/corporate/NETWORK18_04102024175044_NW18EffectiveDateandRecordDateIntimation04102024.pdf) require separate position review. LTI and PVR retained their own trading lines. Mindtree and LTI were both selected, so blindly extending both would double-count exposure.
 
+#### What a holder could receive
+
+The [evidence register](portfolio_evidence.csv) links the record notices,
+allotments, suspensions and later confirmations. These examples start with
+100 eligible shares each. They are separate scenarios, never a constructed
+portfolio.
+
+| Original line | Gross outcome | Practical consequence |
+| --- | --- | --- |
+| BHARTIARTL | 7 whole rights and a residual 1/7 ignored for basic allocation | Subscribing costs INR 936.25 initially and commits INR 3,745 in total. The balance is INR 2,808.75. |
+| MINDTREE | 73 LTI shares | Add only the received lot to any LTI position. One Mindtree share instead produces a 73/100 claim subject to pooled sale. |
+| INOXLEISUR | 30 PVR shares | A PVR holder alone receives nothing extra. PVRINOX is the renamed survivor. |
+| RELIANCE | 100 Jio Financial shares alongside Reliance | Credit on 10 August 2023 preceded trading on 21 August. The shares were frozen pending permission. |
+| TATACOFFEE | 4 + 6/11 and 25 + 5/11 Tata Consumer shares | The two gross claims sum to 30. The scheme provides for trust sales of fractions. Do not infer 30 delivered shares from the sum. |
+| TATACONSUM | 3 basic rights, residual 11/13 ignored | INR 2,454 for full participation. Eligibility depends on the actual successor holding on 27 July 2024. |
+| TATAMTRDVR | 70 ordinary Tata Motors shares before deductions | Only the separate A ordinary class converted. The trustee sold shares for tax and fractional settlement. |
+| TV18BRDCST | 58 + 6/43 Network18 shares | The 100 for 172 exchange applies to TV18 holders. E18 had separate terms. |
+| TATAMOTORS | 100 commercial vehicle shares alongside the passenger line | TMPV continues the original ordinary ISIN. TMCV has its own ISIN. |
+| VEDL | 100 each in aluminium, power, oil and gas, and iron and steel alongside Vedanta | Four separate claims. TSPL and MEL in the notice correspond to VEDPOWER and VOGL. |
+
+The Airtel offer was over before evaluation began on 19 December 2021.
+The final filing places allotment on 27 October and credit on 28 October,
+earlier than the FAQ timetable. The 18 December 2025 call notice set one
+final payment of INR 401.25 per partly paid share, payable 2–16 March 2026.
+It follows the partly paid holder on 6 February 2026. No initial holding
+or call liability follows from selecting the ordinary stock.
+
+The transfer dates explain several apparent price gaps. Mindtree's last
+trade was 22 November 2022, Tata Coffee's was 12 January 2024 and TV18's
+was 15 October 2024. Exchange suspensions followed. Reusing the survivor's
+prices would create trades in an extinct line. LTI, LTIM and LTM are
+successive names on one line.
+
+#### Supporting prices
+
+The local files cover all eight Airtel rights sessions but contain no
+AIRTELPP row in 1,059 calendar sessions from listing through the day before
+suspension. The ordinary share price cannot fill that gap. The other
+13 supporting windows, including the two rights windows, have observations
+for every expected session. JIOFIN, TMCV and the four Vedanta lines each
+began with ten BE observations. A rule requiring EQ must wait longer.
+
+The exchange scheduled special pre-open sessions for all three demergers.
+Subtracting the parent open from its prior close gives INR 261.85 for
+Reliance, 260.75 for Tata Motors and 484.10 for Vedanta. The last number
+covers the entire separation. No split factor or per-child valuation
+follows from these differences. The first observed opens for JIOFIN and
+TMCV were INR 262 and 335 on their respective listing days.
+
+The source review included the frozen histories, the supporting symbols'
+action rows and large overnight moves. It exposed the separate Tata DVR
+conversion and Tata Consumer rights offer. This screen cannot establish
+that every possible issuer restructuring is present. In particular, a
+merger can admit additional shares without a large price move.
+
+### Ordinary share changes
+
 Five splits and four bonuses passed the term and price checks. The
 [IEX annual report](https://nsearchives.nseindia.com/annual_reports/AR_24433_IEX_2023_2024_12072024115527.pdf#page=272)
 confirms two additional shares per existing share. Its factor is three,
