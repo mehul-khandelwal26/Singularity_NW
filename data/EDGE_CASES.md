@@ -91,6 +91,12 @@ splits and bonuses and exclude cash dividends.
 | D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. All 5,252 rows matched on three dates. Broader sampling and independent review remain open. |
 | D25 | An interrupted build could leave inconsistent prices and metadata. | Each constituent audit writes a unique temporary CSV before replacing the previous file. Publishing prices and metadata together remains planned. |
 
+[Selection tests](tests/test_selection.py) cover D03, D08 and D17.
+The provisional preview checks the snapshot date, identity status and EQ
+coverage before choosing stocks. Tests cover stale audits, tied ranks and
+cases where the industry limit forces a lower-ranked pick or makes a group
+impossible to fill. The preview stops before writing if no solution exists.
+
 [Constituent tests](tests/test_constituents.py) cover D03, D08, D17 and D25,
 including the observation cutoff and failed or overlapping writes.
 

@@ -471,3 +471,43 @@ The pinned snapshot yielded 496 medians across 497 resolved histories.
 JSWENERGY had 60 BE days. The counts with at least 60, 57 and 54 EQ
 sessions were 478, 478 and 482 respectively. These are comparisons only.
 This step does not rank stocks or freeze the universe.
+
+## Preview the 60 stocks
+
+Run this from the project root with the November archive and pinned 2021 Parquet file.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.selection data/raw/indices_dataNov2021.zip
+```
+
+The command repeats the identity and liquidity checks. Open
+`data/processed/selection_preview_20211130.csv` and filter on `selected=True`.
+The file keeps all 500 candidates so a decision can be traced back to the
+snapshot, industry, coverage and ranks. It does not update `data/universe.csv`.
+
+Rank each index by descending weight before checking eligibility. Split
+the ranking into five equal groups. Each group has 20, 30 or 50 members
+depending on the index. Require a resolved identity and EQ rows on all
+60 sessions. Rank eligible members within each group by descending median
+daily traded value. Both rankings break ties by higher historical index
+market cap, then alphabetically by ticker.
+
+Pick four stocks per group with at most two per industry across the whole
+index. Minimise the sum of liquidity ranks so each group has the same
+influence regardless of turnover scale. For equal totals, compare the
+two lists sorted by descending market cap then ascending ticker. Prefer
+the first better entry. The algorithm considers zero, one or two picks
+from each industry and keeps the best partial selection for each combination
+of group counts. It stops if the constraints cannot be met. A failed run
+leaves the previous preview intact.
+
+The preview rejects a different snapshot date or conflicting identity
+and liquidity checks. In the pinned run, 478 of 500 candidates qualified.
+The 20 picks per index had liquidity rank sums of 80 (NIFTY 100),
+58 (Midcap 150) and 65 (Smallcap 250). These results are provisional.
+The industry cap can leave gaps in the selected ranks within a group.
+
+AFFLE, IRCTC and KPRMILL still need identity evidence. Verify when the
+snapshot became public and rerun after resolving those cases. A fixed
+cohort can miss later listings. Do not replace stocks based on later returns
+or disappearance.
