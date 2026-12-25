@@ -97,6 +97,11 @@ coverage before choosing stocks. Tests cover stale audits, tied ranks and
 cases where the industry limit forces a lower-ranked pick or makes a group
 impossible to fill. The preview stops before writing if no solution exists.
 
+[Scenario tests](tests/test_selection_review.py) cover D03 and D08.
+Hypothetical links leave the baseline unchanged. A checked EQ shortfall
+excludes a candidate, while a missing measurement or conflicting cutoff
+ISIN stops the comparison.
+
 [Constituent tests](tests/test_constituents.py) cover D03, D08, D17 and D25,
 including the observation cutoff and failed or overlapping writes.
 

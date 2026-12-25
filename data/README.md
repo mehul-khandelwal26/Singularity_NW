@@ -511,3 +511,46 @@ AFFLE, IRCTC and KPRMILL still need identity evidence. Verify when the
 snapshot became public and rerun after resolving those cases. A fixed
 cohort can miss later listings. Do not replace stocks based on later returns
 or disappearance.
+
+## Review unresolved splits before freezing
+
+Run the comparison with the same index ZIP, the pinned 2021 Parquet file
+and the original 4 and 30 November 2021 NSE reports in the cache or inbox.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.selection_review data/raw/indices_dataNov2021.zip
+```
+
+The earlier ISINs appear in these issuer records.
+
+| Ticker | Earlier ISIN | November NSE ISIN | Earlier record |
+| --- | --- | --- | --- |
+| AFFLE | INE00WC01019 | INE00WC01027 | [Annual report 2019–20](https://affle.com/hubfs/annual-reports-agm-information/2019-20/Affle-Annual-Report-2019-20.pdf?hsLang=en#page=69) |
+| IRCTC | INE335Y01012 | INE335Y01020 | [September 2021 governance filing](https://www.irctc.com/assets/images/CG%2030.09.2021.pdf) |
+| KPRMILL | INE930H01023 | INE930H01031 | [Annual report 2020–21](https://kprmilllimited.com/file/wp-content/uploads/2021/08/Annual-Report-2021.pdf#page=40) |
+
+The issuer records were checked manually. NSE Clearing notices identify
+the old ISIN and the ex-date for [AFFLE](https://www.steelcitynettrade.com/Circulars/Early%20Pay-in%20of%20Securities%20for%20AFFLE.pdf)
+and [IRCTC](https://www.steelcitynettrade.com/Circulars/Early%20Pay-in%20of%20Securities%20for%20Indian%20Railway%20Catering%20And%20Tourism%20Corporation.pdf).
+For KPRMILL the [exchange record](https://www.msei.in/corporates/corporate-securities-information/corporate-update/default?symbol=KPRMILL&type=4&vmode=vm)
+shows the 24 September ex-date and the [issuer results](https://bkend.kprmilllimited.com/media/documents/Q2-Financials.pdf#page=2)
+confirm the 27 September record date.
+
+The command checks the later IDs against both November NSE reports and
+the observed transition dates against the pinned TejHQ rows. Both NSE
+reports postdate all three splits. They cannot establish the first trading
+date for each new identifier. We still lack a notice explicitly pairing
+the identifiers for each split. All three histories stay under review.
+
+Open `data/processed/selection_review_20211130.csv` for the differences
+from the provisional selection under all eight combinations. Each scenario
+keeps the original weight groups, 60 EQ session minimum and industry limit.
+The comparison cannot approve a link or publish the final universe.
+
+Each row compares its picks with the current provisional selection. All
+eight scenarios share 58 securities. AFFLE has only 54 EQ sessions and
+KPRMILL would rank 20th in its group. Only the IRCTC assumption changes
+the result. IRCTC and TATACHEM enter, while INDHOTEL and SRF leave.
+The November index archive also needs dated
+evidence of public availability before evaluation. PDF creation timestamps
+alone do not establish that date.
