@@ -7,8 +7,12 @@ must obtain their own copies under the applicable terms.
 
 | Source | What we use | Terms and attribution |
 | --- | --- | --- |
-| [National Stock Exchange of India (NSE)](https://www.nseindia.com/all-reports) | Original cash-market Bhavcopies for comparison and permitted gap checks | [Website terms](https://www.nseindia.in/static/nse-terms-of-use) and [data policy](https://www.nseindia.in/static/market-data/nse-data-policy) |
+| [National Stock Exchange of India (NSE)](https://www.nseindia.com/all-reports) | Original cash-market Bhavcopies and the corporate action CSV for comparison and permitted gap checks | [Website terms](https://www.nseindia.in/static/nse-terms-of-use) and [data policy](https://www.nseindia.in/static/market-data/nse-data-policy) |
 | [TejHQ Indian Markets](https://huggingface.co/datasets/tejhq/indian-markets/tree/main/nse) | Unadjusted NSE prices, NSE action records and symbol history | [Dataset description and licence notes](https://huggingface.co/datasets/tejhq/indian-markets/blob/main/README.md) |
+
+The [index reports and split evidence](data/FINDINGS.md#split-evidence)
+are also third-party material. Keep mirror copies separate from original
+exchange archives.
 
 TejHQ describes personal and research use as free and says it cannot
 grant exchange rights. Its code licence does not cover the data. Our
@@ -19,8 +23,8 @@ no permission to redistribute the underlying records.
 
 - Keep original ZIPs, Parquet files and the cache under `data/raw/`.
   Keep generated tables and exports under `data/processed/` or
-  `data/exports/`. The planned `data/prices.csv` and `data/universe.csv`
-  are also local files.
+  `data/exports/`. Keep the fixed `data/universe.csv` and planned
+  `data/prices.csv` local too.
 - For each input, record the provider, URL, retrieval date, available
   dates, provider revision when available and SHA-256 checksum. Keep
   the original files unchanged so a later revision can be compared.

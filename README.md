@@ -1,29 +1,31 @@
 # Singularity_NW
 
-We're building a backtesting system for Indian equities for the Genesis
-Singularity track. The first step is to reconstruct what we could have
-selected using information available on 30 November 2021.
-
-We plan to select 20 stocks each from the NIFTY 100, NIFTY Midcap 150 and
-NIFTY Smallcap 250. We'll use historical index weights, industry constraints
-and median daily traded value over the preceding 60 sessions, including
-30 November. The target price history runs from 19 December 2020 to
-18 December 2026. The first year gives indicators time to warm up.
+We're building a backtester for Indian equities for the Genesis Singularity
+track. We fixed a universe of 60 stocks using the November 2021 NIFTY
+reports and 60 trading sessions of liquidity data. Each of the NIFTY 100,
+Midcap 150 and Smallcap 250 contributes 20 stocks.
 
 ## What works today
 
-The Python downloader plans trading sessions, checks original NSE ZIPs
-and keeps a local record of accepted files and proposed corrections.
-You can run the offline tests without market data.
+- We can read unadjusted TejHQ prices, check them against the NSE trading
+  calendar and compare individual dates with original Bhavcopy ZIPs.
+- We can reproduce the stock list from the historical reports. We assume
+  those reports were public by 19 December 2021. Their publication date
+  remains unverified, so the selection carries a risk of look-ahead bias.
+- We have an inventory of possible corporate actions. Prices and volumes
+  are still unadjusted. We still need to establish event
+  ownership, adjust and check prices, export the series and build the backtester.
 
-We chose TejHQ's unadjusted yearly files for historical coverage after
-comparing three dates with the original NSE reports. The Parquet importer
-checks the local files and reads raw observations using the same EQ checks
-as the ZIP reader. Stock selection, cleaning, corporate-action adjustments
-and the backtester are still ahead.
+The target period is 19 December 2020 through 18 December 2026. The first
+year provides indicator history before evaluation starts on
+19 December 2021. Our current price files end on 30 October 2026, leaving
+34 trading sessions outside coverage.
 
-- [Run the downloader and see the source comparison](data/README.md)
-- [Data quality decisions and open questions](data/EDGE_CASES.md)
+## Where to start
+
+- [Pipeline findings and open questions](data/FINDINGS.md)
+- [Setup, offline tests and pipeline commands](data/README.md)
+- [Edge cases and how the code handles them](data/EDGE_CASES.md)
 - [Independent validation log](VALIDATION.md)
 
 ## Licensing

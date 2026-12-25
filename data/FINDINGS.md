@@ -1,0 +1,304 @@
+# Data pipeline findings
+
+The [pipeline guide](README.md) explains how to reproduce these checks.
+The [edge cases](EDGE_CASES.md) describe what the code catches and where
+we still need evidence. These are developer observations through the
+corporate action inventory (Stage 6A). Independent review belongs in
+[VALIDATION.md](../VALIDATION.md).
+
+## Getting the price history
+
+We started with one official Bhavcopy per trading day. That gave us the
+original prices, quantities, traded values and security identifiers. We
+could validate files locally, but we couldn't reliably retrieve them
+from Python. The 30 November 2021 report made the difference easy to test.
+
+| Where we tried it | What happened |
+| --- | --- |
+| Our Windows laptop, using the browser | The [original ZIP](https://nsearchives.nseindia.com/content/historical/EQUITIES/2021/NOV/cm30NOV2021bhav.csv.zip) downloaded immediately. |
+| Same laptop, Python Requests | DNS, TCP and TLS checks passed. HEAD timed out at 15 and 30 seconds. GET timed out after 30 seconds waiting for the HTTP status line. |
+| Codex cloud, Python GET | The Envoy gateway returned HTTP 503 with a connection reset before upstream headers. |
+
+The local timeout gave us no HTTP status. The cloud 503 came from the
+gateway. Neither result establishes that NSE blocked us. In a separate
+local server test we returned a 503 followed by the original ZIP. The
+downloader retried, verified the bytes and reused the cached copy.
+
+Collecting roughly 1,500 ZIPs by hand was impractical. We chose TejHQ's
+unadjusted yearly prices and kept the original ZIP reader for samples
+and permitted gap checks. Both feed the same EQ checks. TejHQ includes
+EQ, BE and BZ but omits some other series, so a missing ticker cannot
+establish that trading stopped. [Source terms](../DATA_LICENSE.md) still
+apply to the underlying records.
+
+| Problem we found | What changed |
+| --- | --- |
+| A response could contain HTML, a corrupt ZIP or the wrong day. | Check the archive, member name, report date, schema and EQ data before accepting it. A 404 alone cannot establish a holiday. |
+| Malformed retry instructions could give the wrong wait time. | Check conflicting values, dates and time zones. Simulate elapsed time in retry tests. |
+| A proposed correction could disappear from view when the accepted file needed review or went missing. | Keep both checksums and the pending decision visible across restarts and recovery. Restoring the old bytes never approves the replacement. |
+| Original files used two layouts. Some series labels could silently bypass EQ checks. | Read legacy and UDiFF headers, flag unexpected EQ capitalisation and compare OHLC using the official close, volume and turnover in rupees. |
+
+### Comparing the two formats
+
+We checked the original ZIPs downloaded in our browser against the
+2021 and 2024 TejHQ files retrieved for this comparison. The figures below
+come from the initial exploratory analysis, before we added `data.compare`.
+
+| Session | NSE format | All NSE rows | NSE EQ | TejHQ EQ | Unmatched EQ rows | Different values |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 Nov 2021, Muhurat | Legacy | 2,017 | 1,668 | 1,668 | 0 | 0 |
+| 30 Nov 2021, selection cutoff | Legacy | 2,140 | 1,675 | 1,675 | 0 | 0 |
+| 8 Jul 2024, format change | UDiFF | 2,815 | 1,909 | 1,909 | 0 | 0 |
+
+All 31,512 values across 5,252 matched rows agreed exactly. The exploratory
+analysis also checked that turnover divided by volume fell between the day's
+low and high. That extra check is outside the six-field comparison in the CLI.
+
+The comparison command reproduced the exploratory result with the two
+accepted November ZIPs and the July inbox ZIP. It checked 10,008, 10,050
+and 11,454 values respectively. Both sources trace back to the exchange,
+so agreement checks conversion on the sampled dates. We have direct ZIPs
+for two selection sessions. In an empty pilot cache those two imports
+leave 58 dates missing. A rerun reports two cache hits. Parquet coverage
+and the [six mirrored reports](#split-evidence) never fill those SQLite gaps.
+
+## Checking the calendar
+
+The first exploration on 24 December 2026 did not record a provider
+revision. Later that day we pinned [all seven yearly files](README.md#local-inputs)
+and verified their sizes and SHA-256 values. The repeat run reproduced
+the earlier EQ totals. Within the project window the files contain
+3,144,272 rows, including 2,796,382 EQ observations from 21 December 2020
+to 30 October 2026. No EQ session contained a duplicate ticker or ISIN.
+
+The [2021 NSE cash-market circular](https://nsearchives.nseindia.com/content/circulars/CMTR46623.pdf)
+gives a provisional window from 2 September through 30 November 2021.
+We exclude weekends, 10 September, 15 October, 5 November and 19 November.
+Muhurat trading on 4 November counts as a session. All 60 sessions appear in the pinned files.
+
+A weekday list misses special weekend trading and later holiday changes.
+We used [NSE notices recorded by date](nse_calendar.csv) to mark 1,476 regular
+sessions, 11 special sessions and 704 closed days in the target window.
+
+| Window | Result |
+| --- | --- |
+| 2 September to 30 November 2021 | All 60 sessions had EQ rows, including Muhurat trading on 4 November. We counted 97,043 EQ, 11,171 BE and 2,015 BZ rows. |
+| 19 December 2020 to 30 October 2026 | All 1,453 expected sessions had EQ rows. No extra dates appeared. |
+| After 30 October through 18 December 2026 | The pinned files do not cover the last 34 sessions. The first is 2 November. They include Muhurat trading on Sunday 8 November. |
+
+A day with one EQ observation passes the date check. A stock can still be
+missing that day. We report dates beyond the provider cutoff separately
+from gaps inside coverage. Check the printed summary even on a successful
+import. A zero exit code alone does not prove calendar completeness.
+
+## Reconstructing the 2021 universe
+
+We used the November 2021 constituent PDFs instead of today's index lists.
+Wrapped names and industries made line-by-line extraction unreliable.
+We pinned the PDFs, read their table positions and checked headings, counts
+and duplicate tickers. All 500 cutoff ISINs were unique and all 500 closing
+prices matched TejHQ and the 30 November NSE Bhavcopy.
+
+The reports describe 30 November and were created on 1 December. We assume
+they were public by the planned evaluation start on 19 December 2021.
+We could not verify that date. If they were released later, the earliest
+simulation could use information unavailable at the time. The exported
+rows retain `publication=unverified`.
+
+### Why the identity counts changed
+
+The first pass used the exact ticker printed in the PDF. Of 500 stocks,
+479 had 60 EQ dates. Three of those changed ISIN, leaving 476 with full
+coverage and no identity flag. We kept coverage and identity review separate.
+
+| Stock | What we observed | Decision |
+| --- | --- | --- |
+| ANGELONE | 47 days as ANGELBRKG and 13 as ANGELONE, with the same ISIN. | Link at the 11 November rename. Keep the original tickers on the source rows. |
+| CESC | Split on 17 September. The new ISIN appeared on 20 September. | Use the exchange notice pairing the identifiers. |
+| KPRMILL | Split on 24 September. The new ISIN appeared on 27 September. | Accept the combined evidence. |
+| AFFLE | Split on 7 October. The new ISIN appeared on 8 October. | Accept continuity. Six BE sessions still leave only 54 EQ dates. |
+| IRCTC | Split on 28 October. The new ISIN appeared on 29 October. | Accept continuity across all 60 EQ sessions. |
+
+[NSE circular CML/50211](https://www.steelcitynettrade.com/Circulars/Change%20in%20name%20and%20symbol%20of%20Angel%20Broking%20Limited.pdf)
+links the two Angel spellings under `INE732I01013`. The exact-ticker audit
+still shows 47 absences for ANGELONE. Combining only the approved histories
+gives 495 unchanged securities, one rename and four splits.
+
+### Split evidence
+
+The [CESC exchange notice](https://www.msei.in/SX-Content/Circulars/2021/September/Circular-10876.pdf)
+pairs INE486A01013 and INE486A01021. It specifies 20 September for the
+change and says the new ISIN applies to trades from the 17 September
+ex-date. TejHQ still shows the old ISIN on 17 September. The linked
+history preserves that row and uses the new ISIN from 20 September.
+
+The team accepted AFFLE, IRCTC and KPRMILL using the issuer filings,
+split announcements, two original November reports and six transition
+archives from [Papyrus Library](https://www.papyruslibrary.org/nsedata/zips/).
+The mirror copies matched TejHQ across 9,557 EQ rows on 24 and 27 September,
+7 and 8 October, and 28 and 29 October 2021. Their origin was not directly
+authenticated with NSE. They stay outside the accepted exchange cache.
+This decision links histories only. Prices and volumes are still unadjusted.
+
+The earlier ISINs appear in these issuer records.
+
+| Ticker | Earlier ISIN | November NSE ISIN | Earlier record |
+| --- | --- | --- | --- |
+| AFFLE | INE00WC01019 | INE00WC01027 | [Annual report 2019–20](https://affle.com/hubfs/annual-reports-agm-information/2019-20/Affle-Annual-Report-2019-20.pdf?hsLang=en#page=69) |
+| IRCTC | INE335Y01012 | INE335Y01020 | [September 2021 governance filing](https://www.irctc.com/assets/images/CG%2030.09.2021.pdf) |
+| KPRMILL | INE930H01023 | INE930H01031 | [Annual report 2020–21](https://kprmilllimited.com/file/wp-content/uploads/2021/08/Annual-Report-2021.pdf#page=40) |
+
+The issuer records were checked manually. NSE Clearing notices identify
+the old ISIN and the ex-date for [AFFLE](https://www.steelcitynettrade.com/Circulars/Early%20Pay-in%20of%20Securities%20for%20AFFLE.pdf)
+and [IRCTC](https://www.steelcitynettrade.com/Circulars/Early%20Pay-in%20of%20Securities%20for%20Indian%20Railway%20Catering%20And%20Tourism%20Corporation.pdf).
+For KPRMILL the [exchange record](https://www.msei.in/corporates/corporate-securities-information/corporate-update/default?symbol=KPRMILL&type=4&vmode=vm)
+shows the 24 September ex-date and the [issuer results](https://bkend.kprmilllimited.com/media/documents/Q2-Financials.pdf#page=2)
+confirm the 27 September record date.
+
+The KPRMILL configuration still cites a secondary source. The exchange
+record above corroborates it. The two original November reports verify
+the later IDs but postdate all three transitions. No single notice pairing
+both IDs was found for these three stocks. The team accepted the combined
+evidence. The mirror's November controls were byte-identical to the two
+accepted originals. All 57,342 field comparisons on the six transition
+dates matched. The [scenario replay](README.md#split-evidence) uses the
+November originals and TejHQ, without reading the mirror copies.
+
+In each split the identifier changed one trading session after the
+ex-date. Using the new ISIN date to adjust prices would shift the
+adjustment by a day. Linking the history leaves the original prices intact.
+
+## Choosing the 60 stocks
+
+Weight alone would favour size without measuring how much traded.
+We grouped each full historical index by weight before filtering. This
+keeps a missing stock from shifting the group boundaries. We then ranked
+eligible stocks by median daily traded value in rupees. Only EQ rows
+count. An observed zero counts, a missing day never becomes zero, and
+a BE or BZ session cannot substitute for EQ. JSWENERGY had 60 BE days,
+so it was the only resolved stock without a median. Of the 500 resolved
+histories, 499 produced medians. A separate calculation using exact
+fractions matched all 496 available before the last three approvals.
+
+| Decision point | 60 EQ days | At least 57 | At least 54 |
+| --- | ---: | ---: | ---: |
+| Before the three split decisions | 478 | 478 | 482 |
+| After approval | 480 | 480 | 485 |
+
+Full coverage gave us enough candidates in every group. We kept 60/60
+so each median describes the same sessions. A greedy choice could consume
+both slots for an industry too early. We solved all five groups together
+within each index. Minimising the sum of ranks prevents a group with
+much larger rupee turnover from dominating the other four.
+
+All eight scenarios shared 58 picks. Only IRCTC
+changed the result. IRCTC and TATACHEM replaced SRF and INDHOTEL as the
+industry cap affected a second group. IRCTC ranked first in Midcap Group 1.
+Once SRF left, TATACHEM could take the second chemicals slot alongside
+DEEPAKNTR and outrank INDHOTEL in Group 2. KPRMILL ranked 20th in its
+group. AFFLE missed the coverage threshold.
+
+| Index | Eligible | Selected | Sum of selected ranks |
+| --- | ---: | ---: | ---: |
+| NIFTY 100 | 98 | 20 | 80 |
+| Midcap 150 | 147 | 20 | 57 |
+| Smallcap 250 | 235 | 20 | 65 |
+
+A separate minimum-cost flow calculation reproduced all eight selections.
+Checking the final file against the preview gave 60 unique cutoff ISINs
+and 3,600 EQ observations. Reruns matched the reference CSV byte for byte.
+An earlier check with 42,941 post-cutoff rows removed in memory left the
+pre-approval preview unchanged. That test cannot date the PDF publication.
+
+The final rank sum is 202. The earlier preview scored 203 on a different
+candidate pool, so the scores cannot decide which identities to accept.
+
+A stale liquidity row once let a ticker marked for review pass selection
+in a developer test. The preview now checks status and coverage against
+the identity audit. The export rejects unknown statuses and duplicate
+selected ISINs. An identical export can be rerun.
+A different result cannot silently replace [the fixed list](README.md#fixed-universe).
+We keep the original cohort even if a member later disappears.
+
+## Corporate actions
+
+We used [TejHQ's action files](https://huggingface.co/datasets/tejhq/indian-markets/tree/376e581bdbc05aa7705e3724d6f83d112f3adce3/actions)
+and symbol history from the price revision. Seven annual files and one
+history file matched the published sizes and hashes. Reuse preserves the
+cached files. The reader rejects unexpected manifest paths and conflicts in URL, size, hash or revision.
+
+We already had an NSE export starting 15 December 2023. Through 30 October
+2026, all 248 overlapping candidate records agreed on ticker, ex-date
+and purpose, including duplicate counts. We reject unexpected series
+and incomplete CSV fields. We chose to use the same provider for earlier
+dates without requiring another manual download. Earlier events lack this
+CSV comparison. Agreement on descriptions does not verify cash amounts,
+share factors or ownership.
+
+The inventory contains 512 rows, including 483 exact ticker matches and 29 possible aliases.
+Provider labels include 443 dividends, 50 meetings, six buybacks, five splits,
+four bonuses, three demergers and one rights issue. These are candidates.
+
+The 6,736-row NSE export contained 257 rows for the names checked.
+Nine fell after the provider cutoff, one each for MAZDOCK, INFY, SUNTV,
+NAUKRI, NATIONALUM, METROPOLIS, AUROPHARMA, NLCINDIA and ZEEL.
+With network calls blocked, both download-enabled and offline reruns
+preserved the eight files and manifest and produced identical inventories.
+
+### Why 147 and 165 are different
+
+The inventory compares the action ISIN with the November 2021 identifier.
+For a separate developer check we looked up the same symbol on the ex-date
+in the unadjusted price files. We counted a match if the action ISIN
+appeared among that day's identifiers for the symbol. We kept the provider
+spelling even when the alias history suggested another ticker.
+
+| Action ISIN compared with trading data | Rows |
+| --- | ---: |
+| Matches both the snapshot and ex-date | 324 |
+| Differs from the snapshot but matches the ex-date | 3 |
+| Differs from both | 144 |
+| Matches the snapshot but differs on the ex-date | 21 |
+| No same-symbol trading row on the ex-date | 20 |
+
+The snapshot comparison flagged 147 rows (3 + 144). The ex-date check
+flagged 165 (144 + 21), with another 20 lacking a same-symbol row.
+These counts overlap. Each discrepancy needs a dated identity check
+before we can tell whether the action belongs to the stock.
+
+The three historical matches with a different snapshot ID were IRCTC
+events on 21 September (two rows) and 28 October 2021. The other 144
+snapshot differences also disagreed with the observed ex-date ISIN.
+
+### Symbol changes in the action feed
+
+Matching the snapshot ISIN against symbol history found these spellings.
+A provider can label an older event with a later ticker. The inventory
+keeps the row and flags it with `outside_alias_period`.
+
+| Snapshot | Possible alias | Candidates | Outside recorded dates |
+| --- | --- | ---: | ---: |
+| TATAMOTORS | TMPV | 5 | 4 |
+| LTI | LTIM | 0 | 0 |
+| LTI | LTM | 13 | 11 |
+| MCDOWELL-N | UNITDSPR | 6 | 1 |
+| PVR | PVRINOX | 1 | 0 |
+| IBREALEST | EMBDL | 4 | 3 |
+
+Those 19 rows and one SPICEJET event account for the 20 missing
+same-symbol observations above. JUSTDIAL, SWSOLAR and TV18BRDCST had
+no candidate under the names checked. Their event coverage remains open.
+
+## What remains
+
+- **Stage 6B.** Match the events to dated security histories, classify the
+  raw descriptions, resolve duplicates and check the terms of the five
+  splits, four bonuses, three demergers and one rights issue first.
+- **Adjustments.** Keep raw prices. Apply verified split and bonus factors
+  only before the ex-date. Decide how to handle fractional volumes and
+  other events. Initial returns exclude cash dividends.
+- **Coverage.** The NSE export includes nine relevant events beyond the
+  current price cutoff. Reconcile them as part of extending prices to 18 December 2026.
+- **Backtest inputs.** Check missing rows, suspensions, delistings, series
+  changes and actual indicator warm-up counts for each stock. Publish
+  prices with their audit data and run end-to-end checks before backtesting.

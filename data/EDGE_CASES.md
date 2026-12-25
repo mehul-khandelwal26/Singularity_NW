@@ -1,23 +1,15 @@
 # Data pipeline edge cases
 
-We checked three original NSE ZIPs and compared their EQ rows with the
-unadjusted TejHQ files. The [comparison](README.md#exploratory-comparison-on-24-december-2026)
-covers two legacy reports and one UDiFF report. Independent validation is pending.
-
-The planned dataset covers 60 securities, 20 each from the large-, mid-
-and small-cap groups. Evaluation starts on 19 December 2021, with earlier
-observations for indicator warm-up. Calendar boundaries can fall on closed days.
-
-The planned `prices.csv` columns are `date,ticker,open,high,low,close,volume`.
-Use ISO dates, decimal prices, official closes, EQ observations and unique
-date/ticker keys in deterministic order. Keep raw and adjusted values separate.
-Store source identifiers, eligibility, adjustment factors and exceptions
-outside this file. The adjusted-volume rounding rule still needs a decision.
+This register separates current checks from planned work. The
+[findings](FINDINGS.md) explain the evidence behind the decisions.
+See the [data contracts](README.md#common-raw-observations) for the raw
+fields and planned export. Developer tests are listed under each section.
+Independent validation is pending.
 
 ## Report acquisition and recovery
 
 The current behaviour below has developer tests. The last column lists
-work that still needs implementation, original reports or independent checks.
+remaining work and limitations.
 See the [README](README.md) for commands and the cache layout.
 
 | ID | Risk | Current handling | Remaining work |
@@ -43,7 +35,7 @@ read only covers available rows. The pinned files end on 30 October 2026.
 ## Security history and row quality
 
 [Synthetic observation tests](tests/test_observations.py) cover the shared
-checks in D03 and D08–D11. Independent validation is pending.
+checks in D03 and D08–D11.
 
 [Archive tests](tests/test_validator.py) cover the current daily checks.
 Identity checks cover the 60-session snapshot window. Longer histories remain open.
@@ -53,9 +45,9 @@ Identity checks cover the 60-session snapshot window. Longer histories remain op
 | D01 | A company lists after the window starts. | Planned. Use the official listing date or label the first observation as a proxy. Never create earlier prices. |
 | D02 | A suspension, halt, delisting or long inactivity interrupts trading. | Planned. Record status and effective dates, preserve genuine history and keep the original cohort. Distinguish security events from missing files. |
 | D03 | A security moves between EQ and BE or another series. | The snapshot audit counts EQ, BE, BZ and absent sessions separately and stops on an unknown constituent series. Dated series transitions and export eligibility remain open. |
-| D05 | A security is missing from an otherwise valid report. | Planned. Check listing, suspension, delisting, series, trading activity and source coverage. Keep unexplained gaps open. Never invent or forward-fill prices or volumes. |
+| D05 | A security is missing from an otherwise valid report. | The snapshot audit counts absent dates and the identity check flags unresolved gaps. Longer histories still need listing, suspension, series and source checks. Never invent or forward-fill prices or volumes. |
 | D08 | Tickers change or get reused, and ISINs can change. | The snapshot audit keeps each spelling separate. The identity reader links the approved Angel rename and four splits after checking both sides. Unexplained gaps and unknown changes require review. Full date coverage alone cannot establish continuity. |
-| D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. TejHQ rows are sorted by date before validation across batches. Cross-source matches are allowed. Comparison and conflict quarantine are planned. |
+| D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. TejHQ rows are sorted by date before validation across batches. Cross-source matches are allowed. The comparison reports conflicts. Quarantine of conflicting observations remains planned. |
 | D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
 | D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Partial. Open and close must lie within the daily range. Zero volume alone is allowed. Review zero volume and moves of ±20% or more against actions and gaps before drawing conclusions. Cross-day flags are planned. |
 | D18 | A calendar year may contain fewer than 252 usable sessions. | Planned. Count eligible observations per security and indicator, report gaps and delay eligibility until the lookback is available. |
@@ -77,15 +69,15 @@ duplicate events, series conflicts and cached file integrity (D03, D08,
 D09, D13). The inventory preserves possible aliases outside their observed
 dates for review and never treats a purpose match as a verified factor.
 
-All adjustment work is planned. The initial return series will cover
+The inventory is implemented. All adjustment work is planned. The initial return series will cover
 splits and bonuses and exclude cash dividends.
 
-| ID | Risk | Planned handling |
+| ID | Risk | Handling and limits |
 | --- | --- | --- |
 | D12 | Splits and bonuses create artificial price jumps. | Apply verified share factors cumulatively only before each ex-date. Divide OHLC and multiply volume. Document fractional volumes. Check a real split, bonus issues, multiple actions and ex-date boundaries. |
-| D13 | Dividends, rights, mergers, demergers, spin-offs and buybacks can require different treatment. | Preserve source text, event type and effective dates. Review official terms and keep unresolved actions separate. Never guess factors. |
-| D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | Version events by identity, terms and date. Apply each once and rebuild affected history from raw prices after corrections. |
-| D15 | An ambiguous description can lead to an incorrect adjustment. | Retain the original description and consult official notices. A price jump alone cannot establish an action. |
+| D13 | Dividends, rights, mergers, demergers, spin-offs and buybacks can require different treatment. | The inventory retains source text, provider labels and ex-dates. Review official terms and keep unresolved actions separate. Never guess factors. |
+| D14 | Duplicate, corrected or cancelled events can apply the wrong factor. | The overlap check counts duplicate descriptions. Versioning by identity, terms and date remains planned. Apply each once and rebuild affected history from raw prices after corrections. |
+| D15 | An ambiguous description can lead to an incorrect adjustment. | The raw description is retained. Classification still needs official notices. A price jump alone cannot establish an action. |
 | D16 | Multiple adjustment conventions can lead to double adjustment. | Record the price and volume basis, inputs and factors. Compare equivalent series and keep the raw history reproducible. |
 
 ## Selection, comparison and publication
@@ -93,8 +85,8 @@ splits and bonuses and exclude cash dividends.
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
 | D17 | Using later information can introduce survivorship or look-ahead bias. | The fixed cohort assumes the 30 November 2021 snapshot was available before evaluation. Publication remains unverified. [Universe tests](tests/test_universe.py) check that the warning survives export. Never replace a member based on later performance or disappearance. |
-| D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. All 5,252 rows matched on three dates. Broader sampling and independent review remain open. |
-| D25 | An interrupted build could leave inconsistent prices and metadata. | Each constituent audit writes a unique temporary CSV before replacing the previous file. Publishing prices and metadata together remains planned. |
+| D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. See the [three original reports](FINDINGS.md#comparing-the-two-formats). Broader sampling and independent review remain open. |
+| D25 | An interrupted build could leave inconsistent prices and metadata. | CSV reports use a temporary file and atomic replacement. A lock protects the fixed universe, and conflicting reruns fail. Publishing prices and metadata together remains planned. |
 
 [Selection tests](tests/test_selection.py) cover D03, D08 and D17.
 The provisional preview checks the snapshot date, identity status and EQ
@@ -123,5 +115,5 @@ Keep raw reports and exception logs local.
 
 A teammate who did not implement the change tests the final commit and
 records the environment, inputs, expected and observed results, failures,
-fixes and retests in [VALIDATION.md](../VALIDATION.md). Changes after
+fixes and retests in [VALIDATION.md](../VALIDATION.md). One teammate approval is required. Changes after
 review need a fresh check before merging into `main`.
