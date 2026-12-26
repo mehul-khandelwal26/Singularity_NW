@@ -59,11 +59,8 @@ def publish(output, picks):
         write_csv(output, picks)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
-    args = parser.parse_args()
-    members = read_snapshot(args.archive)
+def freeze(archive):
+    members = read_snapshot(archive)
     if not identity.CHANGES.keys() <= members.keys():
         raise ValueError("Expected historical constituent missing")
     observations = tejhq.read_observations(START, CUTOFF)
@@ -73,6 +70,12 @@ def main():
     publish(OUTPUT, picks)
     print("Fixed cohort:", len(picks), OUTPUT)
     print("Snapshot publication date remains unverified.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    freeze(parser.parse_args().archive)
 
 
 if __name__ == "__main__":

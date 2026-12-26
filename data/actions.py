@@ -63,6 +63,18 @@ def render(folder, tables, summary, *, summary_name="corporate_actions_summary.j
     return dict(version=version, hashes=hashes)
 
 
+def publish_path(source, destination):
+    """Windows readers can briefly hold a newly closed file or directory."""
+    for delay in (0.05, 0.15, 0.4, None):
+        try:
+            source.rename(destination)
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
 def publish(root, tables, summary, *, summary_name="corporate_actions_summary.json",
             write_extra=None, headers=None):
     # Readers follow one pointer after all files are closed. Older snapshots
@@ -77,16 +89,7 @@ def publish(root, tables, summary, *, summary_name="corporate_actions_summary.js
         hashes = metadata["hashes"]
         destination = root / version
         if not destination.exists():
-            # Windows readers can briefly hold a newly closed directory.
-            # Keep the old pointer intact if the lock persists.
-            for delay in (0.05, 0.15, 0.4, None):
-                try:
-                    folder.rename(destination)
-                    break
-                except PermissionError:
-                    if delay is None:
-                        raise
-                    time.sleep(delay)
+            publish_path(folder, destination)
         for name, digest in hashes.items():
             if hashlib.sha256((destination / name).read_bytes()).hexdigest() != digest:
                 raise ValueError("Damaged published snapshot")

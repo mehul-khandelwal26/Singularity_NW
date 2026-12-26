@@ -40,6 +40,24 @@ def verify(path, size, digest):
         raise ValueError(f"Input differs from pinned revision: {path}")
 
 
+def manifest_record(name, size, digest, records):
+    expected = dict(url=BASE + name, sha256=digest, size=size, revision=REVISION)
+    if name in records:
+        entry = records[name]
+        if not isinstance(entry, dict) or any(entry.get(k) != v for k, v in expected.items()):
+            raise ValueError(f"Conflicting acquisition manifest: {name}")
+    return expected
+
+
+def verify_local(root):
+    records = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if not isinstance(records, dict) or records.keys() != FILES.keys():
+        raise ValueError("Incomplete or unexpected action manifest")
+    for name, (size, digest) in FILES.items():
+        manifest_record(name, size, digest, records)
+        verify(root / name, size, digest)
+
+
 def acquire(root, download=False):
     root.mkdir(parents=True, exist_ok=True)
     with FileLock(str(root / "sources.lock"), timeout=15):
@@ -51,12 +69,8 @@ def acquire(root, download=False):
             raise ValueError("Unexpected acquisition manifest entries")
         for name, (size, digest) in FILES.items():
             path = root / name
-            url = BASE + name
-            expected = dict(url=url, sha256=digest, size=size, revision=REVISION)
-            if name in records:
-                entry = records[name]
-                if not isinstance(entry, dict) or any(entry.get(k) != v for k, v in expected.items()):
-                    raise ValueError(f"Conflicting acquisition manifest: {name}")
+            expected = manifest_record(name, size, digest, records)
+            url = expected["url"]
             if path.exists():
                 verify(path, size, digest)
                 if name in records:
@@ -151,13 +165,21 @@ def main():
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--nse-csv", type=Path, help="NSE equity export from 15 Dec 2023")
     args = parser.parse_args()
+    inventory(args.nse_csv, download=args.download)
+
+
+def inventory(nse_csv, *, download=None):
+    """With no acquisition option, require complete local inputs without writing raw files."""
     with (DATA / "universe.csv").open(encoding="utf-8-sig", newline="") as file:
         universe = list(csv.DictReader(file))
     for field in ("ticker", "cutoff_isin"):
         values = {row[field] for row in universe}
         if len(universe) != 60 or len(values) != 60 or not all(values):
             raise ValueError(f"Expected 60 distinct {field} values")
-    acquire(ROOT, args.download)
+    if download is None:
+        verify_local(ROOT)
+    else:
+        acquire(ROOT, download)
     history = pq.read_table(ROOT / "symbol_history/nse.parquet").to_pylist()
     actions = []
     for year in range(2020, 2027):
@@ -174,9 +196,9 @@ def main():
         matched_ids.update(row["snapshot_isins"].split())
     missing = [row["ticker"] for row in universe if row["cutoff_isin"] not in matched_ids]
     print("No candidate found:", sorted(missing))
-    if args.nse_csv:
-        matched, only_provider, only_nse = compare_csv(args.nse_csv, rows, symbols)
-        print("NSE CSV SHA-256:", hashlib.sha256(args.nse_csv.read_bytes()).hexdigest())
+    if nse_csv:
+        matched, only_provider, only_nse = compare_csv(nse_csv, rows, symbols)
+        print("NSE CSV SHA-256:", hashlib.sha256(nse_csv.read_bytes()).hexdigest())
         print("Matched:", matched.total(), "TejHQ only:", only_provider.total(),
               "NSE only:", only_nse.total())
         if not matched or only_provider or only_nse:
