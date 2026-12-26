@@ -42,8 +42,8 @@ The selection reader covers 60 sessions. The retrospective map checks all availa
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
-| D01 | A company lists after the window starts. | First trade and matching provider history support an inferred pre-listing gap. Keep the official date unknown until confirmed. |
-| D02 | A suspension, halt, delisting or long inactivity interrupts trading. | Use scheme suspension and effective dates for documented discontinuations. A disappearing price alone leaves the cause unresolved. |
+| D01 | A company lists after the window starts. | Confirm admission against the dated identity. Matching provider history alone supports inference only. Flag trades before admission and keep later missing sessions separate. |
+| D02 | A suspension, halt, withdrawal or long inactivity interrupts trading. | Distinguish scheme suspensions, discontinuations and withdrawal of trading permission. Record readmission separately. A disappearing price alone leaves the cause unresolved. |
 | D03 | A security moves between EQ and BE or another series. | Keep all series and record changes between observed sessions. A non-EQ session breaks EQ warm-up. Execution policy remains open. |
 | D05 | A security is missing from an otherwise valid report. | Keep the security-session in coverage without creating a bar. Retrospective classifications carry confidence and evidence. |
 | D08 | Tickers change or get reused, and ISINs can change. | The snapshot audit keeps each spelling separate. The identity reader links the approved Angel rename and four splits after checking both sides. Unexplained gaps and unknown changes require review. Full date coverage alone cannot establish continuity. |
@@ -51,11 +51,14 @@ The selection reader covers 60 sessions. The retrospective map checks all availa
 | D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
 | D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Check open and close against the daily range. Flag zero volume or turnover and absolute close movements of 20% or more alongside actions and skipped sessions. Keep valid values. |
 | D18 | A calendar year may contain fewer than 252 usable sessions. | Count consecutive EQ closes for each requested window. Restart after gaps, ineligible series or disclosed demergers. Hold windows crossing unconfirmed share changes. |
-| D21 | Missing observations could imply an impossible simulated trade. | Separate observed, indicator input and trading candidate flags. A candidate still requires execution and valuation rules. |
+| D21 | Missing observations could imply an impossible simulated trade. | Check dated schedule permissions separately from observed and indicator flags. Weekly restrictions use the first exchange session even in a partial week. Execution and valuation rules remain open. |
 
 [Cleaning tests](tests/test_cleaning.py) cover D01–D03, D05, D08–D12, D17,
 D18 and D21. They check late disclosures, successive events on one ISIN,
 the full financial schema and unchanged source bars.
+[Restriction tests](tests/test_restrictions.py) also cover D01, D02, D05,
+D08 and D21 with holiday weeks, special sessions, identity changes and
+conflicting evidence.
 
 [Identity tests](tests/test_identity.py) cover gaps, overlapping tickers
 and rename approval (D08). They also check the event dates against the

@@ -503,6 +503,7 @@ hashes. A failed check leaves the previous publication in place.
 | `cleaned_observations.parquet` | Byte-identical copy of the checked research table, including raw fields, series, historical identifiers, factors and economic flags. Only actual market rows. |
 | `coverage.parquet` | One row per frozen `security_id` and session `date`. Observed symbol, ISIN and series are blank for gaps. No prices are synthesized. |
 | `missing_observations.csv` | Retrospective category, confidence, evidence, original identity finding and expected identifiers. |
+| `restriction_review.csv` | Actual trades that conflict with effective restrictions or listing dates. Empty apart from the header when none conflict. |
 | `security_coverage.csv` | First and last observations, series and gap counts, longest and ending EQ runs. |
 | `series_transitions.csv` | Previous and next observed series and dates, with the number of intervening missing sessions. |
 | `financial_anomalies.csv` | Review flags for zero volume or turnover and absolute raw close changes of at least 20%, with intervening action references. |
@@ -514,6 +515,31 @@ fields and differences from the raw reconstruction stop publication.
 The 20% screen follows D11. It catches large changes including splits
 and compares consecutive observed closes even across gaps. It never
 establishes an error or removes a price.
+
+### Security schedules
+
+Cleaning reads [dated evidence](trading_restrictions.csv) offline and records
+its SHA-256 in the summary. Check the symbol and ISIN at the effective
+start against the frozen line. For readmission or a schedule change, add
+the first unrestricted date as the exclusive end, with its own notice,
+source and availability. Rerun cleaning. Check the review CSV before
+extending coverage. An open interval requires another search for updates.
+
+`schedule_permitted` means no **known withdrawal or weekly rule** blocks
+that session. A false value sets `restriction` and blocks candidacy.
+Both entry and exit must be effective and known. We use the next calendar
+day after each dated notice for these cases. Weekly trading uses the first
+open session of the Monday–Sunday week, including special sessions.
+The calendar retains every exchange session. A permitted date still needs
+an actual observation and separate portfolio and execution checks.
+
+Gap explanations use effective dates retrospectively. Listing evidence
+only explains earlier gaps. Blank publication fields on annual reports
+mean we have no verified publication day. Without confirmation, matching
+first trade and symbol history support inference only. A missing permitted
+trade remains unresolved without other evidence. Overlapping schedule
+records stop publication. A competing scheme and restriction yield one
+unresolved gap. Contradictory trades stay in the market table.
 
 ### Using readiness flags
 
@@ -528,8 +554,8 @@ crosses an unconfirmed change. Each `ready_N` checks its own last N
 consecutive EQ closes against the [as-of factor](#simulation-inputs).
 Shorter windows can be usable while longer windows are blocked.
 
-`trading_candidate` requires a positive-volume EQ observation on or after
-the evaluation start. It says nothing about fills, subsequent availability
+`trading_candidate` requires a permitted schedule and a positive-volume
+EQ observation from evaluation onward. It says nothing about fills, subsequent availability
 or portfolio restrictions. Use the required window flag separately and
 do not use today's close or volume for today's opening decision. Query
 the as-of history for prices. The fixed-basis research table, retrospective

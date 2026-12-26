@@ -12,13 +12,14 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import actions, adjustments, portfolio_events, security_history
+from . import actions, adjustments, portfolio_events, restrictions, security_history
 from .share_basis import PendingAdjustment, validate_bar
 
 OUTPUT = actions.DATA / "processed" / "cleaning"
 WINDOWS = (20, 50, 100, 200, 252)
 EVALUATION = date(2021, 12, 19)
 END = adjustments.END
+REVIEW_FIELDS = ("security_id", "date", "symbol", "isin", "series", "kind", "reference")
 
 
 def inputs():
@@ -89,15 +90,25 @@ def index_market(market, members, days):
     return bars
 
 
-def classify(day, first, history_start, scheme, reason):
+def classify(day, first, history_start, scheme, reason, rule=None):
     """Retrospective only. Neither endpoint of a price history is legal evidence."""
     if scheme and scheme["suspension"] and str(day) >= scheme["suspension"]:
+        if rule:
+            return "evidence overlap", "unresolved", scheme["event_id"] + " / " + rule.reference
         if (scheme["category"] in ("merger", "restructuring", "conversion")
                 and scheme["effective"] and str(day) >= scheme["effective"]):
             return "discontinued", "confirmed", scheme["event_id"]
         return "suspended", "confirmed", scheme["event_id"]
     if reason != "no trading observation":
         return "identity review", "unresolved", reason
+    if rule:
+        if rule.kind == "listing":
+            if first and first < rule.start:
+                return "listing conflict", "unresolved", rule.reference
+            return "pre-listing", "confirmed", rule.reference
+        if rule.kind == "withdrawal":
+            return "permission withdrawal", "confirmed", rule.reference
+        return "restricted schedule", "supported", rule.reference
     if first and day < first and first == history_start:
         return "possible pre-listing", "inferred", f"symbol history and first row start {first}"
     return "unexplained", "unresolved", reason
@@ -143,7 +154,21 @@ def anomaly(previous, row, skipped, events):
                     reason=" / ".join(reasons), events="|".join(events), retained=True)
 
 
-def security_report(key, ticker, bars, days, windows, book, schemes, gaps, starts, events, out):
+def explain_gap(gap, ticker, key, day, first, history_start, schemes, rule):
+    scheme = None
+    for candidate in schemes:
+        suspension = candidate.get("suspension")
+        if suspension and suspension <= str(day):
+            if scheme is None or suspension > scheme["suspension"]:
+                scheme = candidate
+    reason, confidence, evidence = classify(day, first, history_start, scheme, gap["reason"], rule)
+    symbol, isin, _ = security_history.expected(ticker, key, day)
+    return dict(gap, category=reason, confidence=confidence, expected_symbol=symbol,
+                expected_isin=isin, evidence=evidence)
+
+
+def security_report(key, ticker, bars, days, windows, book, schemes, gaps, starts, events, out,
+                    rules=()):
     first = min(bars, default=None)
     last = max(bars, default=None)
     counts = Counter()
@@ -157,6 +182,13 @@ def security_report(key, ticker, bars, days, windows, book, schemes, gaps, start
     first_evaluation = {}
     final = {}
     applied = set()
+    week_starts = restrictions.first_sessions(days) if rules else set()
+    history_start = starts.get(key)
+    # Provider history cannot override a documented listing or explain a
+    # missed permitted session after a restriction has begun.
+    for rule in rules:
+        if rule.kind == "listing" or (first and rule.start <= first):
+            history_start = None
 
     def factor(day, *, as_of):
         return book.factor(key, day, as_of=as_of)
@@ -184,6 +216,17 @@ def security_report(key, ticker, bars, days, windows, book, schemes, gaps, start
         if series == "EQ":
             run.append(day)
         flags = availability(row, day, run, windows, factor)
+        known = ""
+        explanation = None
+        for rule in rules:
+            if rule.blocks(day, week_starts):
+                known = rule.kind
+            if rule.blocks(day, week_starts, retrospective=True):
+                explanation = rule
+        flags["schedule_permitted"] = not known
+        flags["restriction"] = known
+        if known:
+            flags["trading_candidate"] = False
         longest = max(longest, len(run))
         if day < EVALUATION:
             initial = flags
@@ -200,18 +243,13 @@ def security_report(key, ticker, bars, days, windows, book, schemes, gaps, start
         if not row:
             skipped += 1
             gap = gaps.pop((key, day))
-            scheme = None
-            for candidate in schemes:
-                suspension = candidate["suspension"]
-                if suspension and suspension <= str(day):
-                    if scheme is None or suspension > scheme["suspension"]:
-                        scheme = candidate
-            reason, confidence, evidence = classify(day, first, starts.get(key), scheme, gap["reason"])
-            symbol, isin, _ = security_history.expected(ticker, key, day)
-            out["missing_observations"].append(dict(gap, category=reason, confidence=confidence,
-                                                     expected_symbol=symbol, expected_isin=isin,
-                                                     evidence=evidence))
+            out["missing_observations"].append(
+                explain_gap(gap, ticker, key, day, first, history_start, schemes, explanation))
             continue
+        if explanation:
+            out["restriction_review"].append(dict(
+                security_id=key, date=day, symbol=row["symbol"], isin=row["isin"], series=series,
+                kind=explanation.kind, reference=explanation.reference))
         counts[series] += 1
         if prior and prior["series"] != series:
             out["series_transitions"].append(dict(frozen=ticker, previous=prior["date"],
@@ -244,6 +282,9 @@ def build(windows=WINDOWS):
     market, book, audit, portfolio, days, provenance = inputs()
     members = {r["cutoff_isin"]: r["ticker"] for r in actions.read(actions.DATA / "universe.csv")}
     bars = index_market(market, members, days)
+    evidence = (actions.DATA / "trading_restrictions.csv").read_bytes()
+    provenance["trading_restrictions_sha256"] = hashlib.sha256(evidence).hexdigest()
+    rules = restrictions.load(evidence, members)
     starts = {}
     for record in pq.read_table(actions.source.ROOT / "symbol_history/nse.parquet").to_pylist():
         key = record["isin"]
@@ -260,7 +301,7 @@ def build(windows=WINDOWS):
     out = defaultdict(list)
     for key, ticker in sorted(members.items(), key=lambda pair: pair[1]):
         security_report(key, ticker, bars[key], days, windows, book, schemes[key],
-                        gaps, starts, events, out)
+                        gaps, starts, events, out, rules[key])
     coverage = out.pop("coverage")
     missing = out["missing_observations"]
     if gaps or len(missing) + len(market) != len(coverage) or len(coverage) != len(days) * len(members):
@@ -269,6 +310,7 @@ def build(windows=WINDOWS):
                    securities=len(members), sessions=len(days), expected=len(coverage),
                    observed=len(market), series=Counter(market["series"].to_pylist()),
                    missing=len(missing), reasons=Counter(r["category"] for r in missing),
+                   restriction_conflicts=len(out["restriction_review"]),
                    transitions=len(out["series_transitions"]), anomalies=len(out["financial_anomalies"]))
     return out, summary, pa.Table.from_pylist(coverage)
 
@@ -287,7 +329,7 @@ def publish(windows=WINDOWS):
         pq.write_table(coverage, folder / "coverage.parquet")
 
     return actions.publish(OUTPUT, tables, summary, summary_name="cleaning_summary.json",
-                           write_extra=write_tables)
+                           write_extra=write_tables, headers={"restriction_review": REVIEW_FIELDS})
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import pyarrow as pa
 import pytest
 
-from data import cleaning
+from data import cleaning, restrictions
 from data.share_basis import ShareBasis
 
 DAYS = [date(2024, 1, 1) + timedelta(days=i) for i in range(5)]
@@ -17,7 +17,7 @@ def bar(day, series="EQ", **updates):
     return row
 
 
-def report(rows, events=(), schemes=()):
+def report(rows, events=(), schemes=(), rules=(), history_start=None):
     book = ShareBasis(rows, events, DAYS[-1], {})
     bars = {row["date"]: row for row in rows}
     gaps = {}
@@ -25,9 +25,66 @@ def report(rows, events=(), schemes=()):
         if day not in bars:
             gaps["A", day] = dict(date=day, reason="no trading observation")
     out = defaultdict(list)
-    cleaning.security_report("A", "X", bars, DAYS, [2, 3], book, schemes, gaps, {}, {}, out)
+    starts = {"A": history_start}
+    cleaning.security_report("A", "X", bars, DAYS, [2, 3], book, schemes, gaps, starts, {}, out, rules)
     assert not gaps
     return out
+
+
+def test_delayed_withdrawal_and_readmission_do_not_rewrite_prior_decisions():
+    rows = [bar(day) for day in DAYS]
+    rule = restrictions.Rule("withdrawal", DAYS[1], DAYS[2], DAYS[3], DAYS[4], "notice")
+    result = report(rows, rules=[rule])
+    grid = result["coverage"]
+    original = report(rows)
+    assert grid[:2] == original["coverage"][:2]
+    assert [r["trading_candidate"] for r in grid] == [True, True, False, False, True]
+    assert [r["date"] for r in result["restriction_review"]] == DAYS[1:3]
+    assert result["warmup"][1]["first_ready_close"] == DAYS[2]
+    assert result["warmup"][1]["first_evaluation_close"] == DAYS[4]
+    for before, after in zip(original["coverage"], grid):
+        assert before["ready_3"] == after["ready_3"]
+    assert all(r["observed"] for r in grid)
+    assert not result["missing_observations"]
+
+
+def test_open_ended_withdrawal_and_competing_scheme():
+    rule = restrictions.Rule("withdrawal", DAYS[2], DAYS[1], None, None, "notice")
+    rows = [bar(DAYS[1])]
+    gaps = report(rows, rules=[rule])["missing_observations"]
+    assert [g["category"] for g in gaps] == ["unexplained"] + ["permission withdrawal"] * 3
+    scheme = dict(category="merger", suspension=str(DAYS[-1]), event_id="merger")
+    overlap = report(rows, schemes=[scheme], rules=[rule])["missing_observations"]
+    assert len(overlap) == 4
+    assert overlap[-1]["category"] == "evidence overlap"
+    assert overlap[-1]["confidence"] == "unresolved"
+
+
+def test_weekly_schedule_keeps_permitted_gaps_and_be_rows():
+    rule = restrictions.Rule("weekly", DAYS[0], DAYS[0], DAYS[3], DAYS[3], "notice")
+    rows = [bar(day) for day in DAYS[3:]]
+    result = report(rows, rules=[rule], history_start=DAYS[3])
+    assert [g["category"] for g in result["missing_observations"]] == [
+        "unexplained", "restricted schedule", "restricted schedule"]
+    assert result["warmup"] == report(rows)["warmup"]
+    allowed = report([bar(DAYS[0], "BE")] + rows, rules=[rule])
+    first = allowed["coverage"][0]
+    assert first["schedule_permitted"] and first["series"] == "BE"
+    assert not first["indicator_input"] and not first["trading_candidate"]
+    assert not allowed["restriction_review"]
+
+
+def test_confirmed_listing_is_retrospective_and_cannot_hide_conflicts():
+    listing = restrictions.Rule("listing", DAYS[2], None, None, None, "report")
+    rows = [bar(day) for day in DAYS[2:]]
+    result = report(rows, rules=[listing])
+    assert result["coverage"] == report(rows)["coverage"]
+    assert [g["category"] for g in result["missing_observations"]] == ["pre-listing"] * 2
+    conflict = report([bar(DAYS[0])] + rows, rules=[listing])
+    assert conflict["restriction_review"][0]["date"] == DAYS[0]
+    assert conflict["missing_observations"][0]["category"] == "listing conflict"
+    late = report(rows[1:], rules=[listing], history_start=DAYS[3])
+    assert late["missing_observations"][-1]["category"] == "unexplained"
 
 
 def test_early_gap_requires_evidence_and_is_only_inferred():

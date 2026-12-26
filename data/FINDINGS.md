@@ -459,19 +459,62 @@ The 60 original lines across 1,453 open sessions give 87,180 possible
 observations. Of these, 83,608 were EQ and 263 BE. No BZ or other series
 appeared for the cohort. We compared the calendar grid with the seven
 yearly files by ISIN, including historical split identifiers. The missing
-rows fall into three groups.
+3,309 rows below each have one explanation through 30 October 2026.
+The original audit left 882 unexplained because neither the provider's
+history nor the merger notices established a reason for those gaps.
 
 | Evidence | Missing sessions | What we know |
 | --- | ---: | --- |
 | Confirmed discontinuation | 2,176 | Trading stopped under merger notices for MINDTREE (977), TATACOFFEE (693) and TV18BRDCST (506). See [portfolio events](#portfolio-events). |
-| Inferred pre-listing | 251 | First trades match the provider's symbol-history start for JUBLINGREA (61), LXCHEM (65) and SONACOMS (125). Both records come from the same provider. Official listing dates remain unconfirmed. |
-| Unexplained | 882 | SPICEJET accounts for 870 and EMBDL for 12. |
+| Permission withdrawn | 870 | NSE notice and issuer disclosure agree on SPICEJET. |
+| Restricted schedule | 12 | EMBDL's issuer confirms entry. A secondary summary supports exit. |
+| Confirmed pre-listing | 251 | Exchange and issuer records corroborate all three previously inferred starts. |
 
-SPICEJET is absent from 2 May 2023 through the cutoff. The original
-8 July 2024 ZIP also lacks this line. One comparison cannot establish
-a suspension or delisting. EMBDL has five gaps during April and May
-2026, with BE trades between gaps. The return to EQ on 6 May followed
-a missing session. The observed sequence cannot explain the missing days.
+### Why SPICEJET stops in April 2023
+
+The last observation was 28 April. The original 8 July 2024 NSE ZIP
+also lacks this line. [NSE/CML/56237](https://archives.nseindia.com/content/circulars/CML56237.pdf)
+names SPICEJET (INE285B01017) and withdraws permitted dealings from
+2 May, the next open session. [SpiceJet's disclosure, page 94](https://corporate.spicejet.com/Content/pdf/SignedBSEIntimationPPD17092024.pdf#page=94)
+confirms circular 0412/2023 dated 31 March and uses BSE for price history.
+Withdrawal concerns NSE permission alone. It establishes neither ordinary
+delisting nor bankruptcy or merger. We found no subsequent NSE readmission
+notice or trade through the cutoff. Check again when extending the window.
+The frozen line stays in place without BSE substitution. Valuing an
+existing holding and deciding when it could be sold remain open.
+
+### EMBDL's weekly schedule
+
+IBREALEST had become EMBDL with the same ISIN, INE069I01010.
+[Embassy's disclosure](https://nsearchives.nseindia.com/corporate/EMBDL_10042026171039_EDL_SE_Intimation_CIRP_1004.pdf)
+reports that NSE circular 258/2026 reached members on the evening of
+9 April 2026. ASM IBC Stage 1 allowed only the first trading day each
+week from 10 April. That Friday was already past the week's first session.
+The [5 May summary of NSE/SURV/74055](https://exchangecirculars.com/circulars/nse/2026/nse-2026-05-05-75ffcbaffde805ed-applicability-of-additional-surveillance-measure-under-ibc/)
+reports removal from 6 May. We could not verify the original exit PDF.
+
+Grouping open dates by calendar week before applying the interval left
+four permitted sessions, 13, 20 and 27 April and 4 May. Each has a BE
+row. The other sessions were 10, 15–17, 21–24 and 28–30 April and 5 May.
+These match all twelve missing dates. EQ resumed on 6 May.
+
+### Listing dates
+
+Each first observation matches both the provider's history and a separate
+record of admission. None required splicing an earlier company's prices.
+
+- JUBLINGREA (61 gaps) began on 19 March 2021 under a demerger scheme.
+  The [mirror of NSE/CML/47638](https://www.steelcitynettrade.com/Circulars/Listing%20of%20Equity%20Shares%20of%20Jubilant%20Ingrevia.pdf)
+  identifies INE0BY001018 and specifies initial BE trading.
+- LXCHEM (65) began on 25 March 2021. The [BSE notice mirror](https://www.steelcitynettrade.com/Circulars/Listing%20of%20Equity%20Shares%20of%20Laxmi%20Organic.pdf)
+  identifies INE576O01020. [Laxmi's annual report](https://www.laxmi.com/documents/default.aspx?f=investor-relations%2Floil-annual-report-202021-49.pdf#page=87)
+  confirms initial admission on both exchanges.
+- SONACOMS (125) listed on 24 June 2021. The [mirror of NSE/CML/48710](https://www.steelcitynettrade.com/Circulars/Listing%20of%20Equity%20Shares%20of%20Sona%20BLW%20Precision.pdf)
+  identifies the IPO and INE073K01018 but leaves the date open.
+  [Sona's shareholder information](https://sonacomstar.com/annual-report-22-23/pdf/sona-comstar-ar.pdf#page=72)
+  confirms the date retrospectively.
+
+### Series and readiness
 
 Five securities account for every BE observation. JUBLINGREA started
 with ten BE rows and switched to EQ on 6 April 2021. TRIDENT (61),
