@@ -238,7 +238,7 @@ def test_invalid_lookbacks(windows):
 @pytest.mark.parametrize("ready", [True, False])
 def test_future_notice_does_not_change_readiness(ready):
     event = dict(category="split", ratio="2:1", old_face="10", new_face="5", factor="2",
-                 ex_date=str(DAYS[1]), announcement=str(DAYS[3]),
+                 ex_date=str(DAYS[1]), announcement=str(DAYS[2]),
                  confirmation_session=str(DAYS[4]), security_id="A", source_id="late",
                  eligible=str(ready), status="ready" if ready else "review",
                  identity="resolved", review="", series="EQ")

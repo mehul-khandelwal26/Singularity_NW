@@ -14,7 +14,7 @@ from . import actions, security_history, tejhq
 from .action_verification import SHARE_CHANGES
 from .adjustment_checks import verify
 from .bhavcopy.calendar import FIRST, calendar
-from .share_basis import ShareBasis, PRICES
+from .share_basis import ShareBasis, PRICES, visible_from
 
 OUTPUT = actions.DATA / "processed" / "adjustments"
 END = actions.source.END
@@ -73,19 +73,43 @@ def trading_rows(intervals, days):
     return bars, gaps
 
 
+# Evidence for the boundary itself, separate from later allotment terms.
+SCHEME_NOTICES = {
+    ("MINDTREE", "LTI", "2022-11-14", "scheme effective"): "mind",
+    ("INOXLEISUR", "PVR", "2023-02-06", "scheme effective"): "inox_effect",
+    ("TATACOFFEE", "TATACONSUM", "2024-01-01", "scheme effective"): "coffee_effect",
+    ("TV18BRDCST", "NETWORK18", "2024-10-16", "scheme record"): "tv",
+}
+
+
 def economic_flags(events, schemes, anchors):
+    """Keep the economic date for research and gate simulation by availability."""
+    publications = {}
+    if schemes:
+        for item in actions.read(actions.DATA / "portfolio_evidence.csv"):
+            if item["key"] in publications:
+                raise ValueError("Duplicate scheme evidence")
+            publications[item["key"]] = item["document_date"]
     flags = defaultdict(list)
     for row in events:
         if (row["category"] in SHARE_CHANGES and row["eligible"] == "False"
                 and row["status"] != "duplicate"):
-            flags[row["security_id"]].append((date.fromisoformat(row["ex_date"]), row["category"]))
+            day = date.fromisoformat(row["ex_date"])
+            available = visible_from(day, row.get("announcement"))
+            flags[row["security_id"]].append((day, row["category"], available))
     for row in schemes:
         when = row["effective"] or row["record_date"]
         label = "scheme effective" if row["effective"] else "scheme record"
+        key = row["predecessor"], row["successor"], when, label
+        published = publications.get(SCHEME_NOTICES.get(key))
+        if not published:
+            raise ValueError(f"Missing scheme disclosure evidence for {key}")
+        day = date.fromisoformat(when)
+        available = visible_from(day, published)
         for side in ("predecessor", "successor"):
             ticker = row[side]
             if ticker in anchors:
-                flags[anchors[ticker]].append((date.fromisoformat(when), label))
+                flags[anchors[ticker]].append((day, label, available))
     for values in flags.values():
         values.sort()
     return flags

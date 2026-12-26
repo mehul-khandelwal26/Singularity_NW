@@ -21,13 +21,7 @@ class Market:
             row = {name: bar[name] for name in tejhq.COLUMNS}
             row["security_id"] = bar["security_id"]
             self._raw[row["security_id"], row["date"]] = row
-        # An economic warning can itself disclose the type of a later notice.
-        # Delay that warning without moving the actual share-unit boundary.
-        warnings = []
-        for event in events:
-            known = max(event["ex_date"], event.get("announcement") or "")
-            warnings.append(dict(event, ex_date=known))
-        flags = adjustments.economic_flags(warnings, schemes, self._keys)
+        flags = adjustments.economic_flags(events, schemes, self._keys)
         self._book = ShareBasis(self._raw.values(), events, days[-1], flags, members)
         self._changes = [event for event in events
                          if event["eligible"] == "True" or event.get("conflict_from")]
@@ -109,7 +103,8 @@ class Market:
             if event["security_id"] != key:
                 continue
             ex = date.fromisoformat(event["ex_date"])
-            if self._book.confirmed(key, ex, as_of=close):
+            notice = event["source_id"], event.get("component")
+            if self._book.confirmed(key, ex, as_of=close, notice=notice):
                 result.append(dict(event_id=event["source_id"], category=event["category"],
                                    ex_date=event["ex_date"], factor=event["factor"]))
         return result

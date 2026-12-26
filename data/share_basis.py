@@ -1,13 +1,21 @@
 """Exact changes of share units. History always starts from raw daily bars."""
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction
 
 PRICES = ("open", "high", "low", "close")
 UNIT = Decimal("1e-18")
 AUTOMATIC = {"split", "reverse_split", "bonus"}
+
+
+def visible_from(day, announcement):
+    """Date-only notices cannot inform the close on their publication day."""
+    if not announcement:
+        return day
+    published = date.fromisoformat(str(announcement))
+    return max(day, published + timedelta(days=1))
 
 
 class PendingAdjustment(ValueError):
@@ -79,6 +87,7 @@ class ShareBasis:
         self._products = defaultdict(lambda: [Fraction(1)])
         self._references = defaultdict(list)
         self._decisions = defaultdict(dict)
+        self._notices = defaultdict(dict)
         self._visible = defaultdict(dict)
         self._multipliers = defaultdict(dict)
         self._conflicts = defaultdict(dict)
@@ -93,9 +102,7 @@ class ShareBasis:
             if day > cutoff:
                 continue
             key = event["security_id"]
-            visible = day
-            if event.get("announcement"):
-                visible = max(day, date.fromisoformat(event["announcement"]))
+            visible = visible_from(day, event.get("announcement"))
             conflict = event.get("conflict_from")
             if conflict:
                 if event["status"] != "review" or event["eligible"] != "False":
@@ -120,6 +127,7 @@ class ShareBasis:
                 raise ValueError("Expected confirmation after the ex-date")
             self._visible[key][day] = visible
             self._decisions[key][day] = max(available, visible)
+            self._notices[key][day] = (event["source_id"], event.get("component"))
             self._multipliers[key][day] = factor
             if conflict:
                 # Simulation only. Never add disputed terms to research products.
@@ -129,10 +137,12 @@ class ShareBasis:
             products.append(products[-1] * factor)
             self._references[key].append(event["source_id"])
 
-    def confirmed(self, security_id, ex_date, *, as_of):
+    def confirmed(self, security_id, ex_date, *, as_of, notice=None):
         """Use the same disclosure gate for event queries and price changes."""
         if security_id not in self._rows or as_of > self.cutoff:
             raise ValueError("Unknown security or unsupported adjustment basis")
+        if notice is not None and self._notices[security_id].get(ex_date) != notice:
+            return False
         available = self._decisions[security_id].get(ex_date)
         conflict = self._conflicts[security_id].get(ex_date)
         return available is not None and available <= as_of and (not conflict or as_of < conflict)
@@ -175,8 +185,8 @@ class ShareBasis:
             result[field] = adjusted_price(row[field], factor)
         # A retrospective review label can itself disclose tomorrow's outcome.
         flags = []
-        for when, label in self._boundaries.get(key, []):
-            if when <= as_of and label not in AUTOMATIC:
+        for when, label, available_from in self._boundaries.get(key, []):
+            if available_from <= as_of and label not in AUTOMATIC:
                 flags.append((when, label))
         for ex, available in self._known_changes(key, as_of):
             if available is None or available > as_of:
@@ -206,7 +216,7 @@ class ShareBasis:
                 for field in PRICES:
                     result["adjusted_" + field] = None
                 flags = self._boundaries.get(key, [])
-                result["economic_boundaries"] = "|".join(f"{d} {label}" for d, label in flags)
+                result["economic_boundaries"] = "|".join(f"{d} {label}" for d, label, _ in flags)
                 if eligible:
                     # Research uses final audited terms even for an earlier basis.
                     factor = self._product(key, row["date"], self.cutoff)

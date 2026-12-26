@@ -6,6 +6,7 @@ from fractions import Fraction
 import re
 
 from .action_terms import parse
+from .share_basis import visible_from
 from .security_history import SPLITS
 
 # Issuer documents linked in FINDINGS.md. No successor is spliced into prices.
@@ -263,11 +264,12 @@ def reconcile(events):
             continue
         key = event["security_id"], event["ex_date"]
         others = changes[key] + unknown_revisions[key]
-        conflicts = [str(row.get("announcement") or row["ex_date"])
+        day = date.fromisoformat(str(event["ex_date"]))
+        conflicts = [visible_from(day, row.get("announcement"))
                      for row in others if row is not event]
-        visible = max(str(event["ex_date"]), str(event.get("announcement") or ""))
+        visible = visible_from(day, event.get("announcement"))
         if conflicts and visible < min(conflicts):
-            event["conflict_from"] = min(conflicts)
+            event["conflict_from"] = str(min(conflicts))
     if any("conflict_from" in row for row in events):
         for row in events:
             row.setdefault("conflict_from", "")

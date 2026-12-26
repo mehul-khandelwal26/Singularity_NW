@@ -34,7 +34,7 @@ def test_as_of_cumulative_and_delayed_rename():
     rows = [raw(), raw(EX), raw(AFTER, symbol="NEW", isin="new")]
     bonus = notice(category="bonus", ratio="1:1", factor="2", ex_date=str(AFTER),
                    source_id="two", confirmation_session=str(LATER))
-    book = ShareBasis(rows, [bonus, notice()], LATER, {"A": [(AFTER, "rights")]})
+    book = ShareBasis(rows, [bonus, notice()], LATER, {"A": [(AFTER, "rights", AFTER)]})
     assert book.history("A", as_of=BEFORE)[0]["close"] == 100
     with pytest.raises(PendingAdjustment):
         book.history("A", as_of=EX)
@@ -123,7 +123,7 @@ def test_invalid_confirmation_session(confirmation):
 
 
 def test_late_announcement_delays_simulation_only():
-    event = notice(announcement=str(LATER))
+    event = notice(announcement=str(AFTER))
     book = ShareBasis([raw(), raw(EX)], [event], LATER, {})
     control = ShareBasis([raw(), raw(EX)], [], LATER, {})
     for day in (EX, AFTER):
@@ -139,7 +139,7 @@ def test_future_review_outcome_cannot_leak_through_flags():
     bars = [raw(), raw(EX)]
     ready = ShareBasis(bars, [notice()], AFTER, {})
     review = notice(eligible="False", status="review", review="missing adjacent EQ evidence")
-    held = ShareBasis(bars, [review], AFTER, {"A": [(EX, "split")]})
+    held = ShareBasis(bars, [review], AFTER, {"A": [(EX, "split", EX)]})
     for book in (ready, held):
         adjustment_checks.check_pending(book, "A", BEFORE, EX, EX)
     assert ready.history("A", start=EX, as_of=EX) == held.history("A", start=EX, as_of=EX)
@@ -238,7 +238,7 @@ def test_directory_rename_lock(tmp_path, monkeypatch):
 
 def test_hidden_split_does_not_suppress_a_confirmed_bonus():
     end = LATER + timedelta(days=1)
-    split = notice(announcement=str(end))
+    split = notice(announcement=str(LATER))
     bonus = notice(category="bonus", ratio="1:1", factor="2", ex_date=str(AFTER),
                    source_id="two", confirmation_session=str(LATER))
     rows = [raw(day) for day in (BEFORE, EX, AFTER, LATER, end)]
@@ -271,7 +271,7 @@ def test_duplicate_split_disclosure_order(reverse, second):
         notices.reverse()
     book = reconciled_book(notices)
     assert [e["source_id"] for e in notices if e["eligible"]] == ["a"]
-    adjustment_checks.check_pending(book, "A", BEFORE, EX, EX)
+    assert book.factor("A", BEFORE, as_of=EX) == 1
     assert book.confirmed("A", EX, as_of=AFTER)
     assert book.factor("A", BEFORE, as_of=AFTER) == 5
     assert book.history("A", as_of=AFTER)[0]["close"] == 20
@@ -280,7 +280,7 @@ def test_duplicate_split_disclosure_order(reverse, second):
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_undated_duplicate_cannot_backdate_a_late_notice(reverse):
-    notices = [disclosure(None, "a"), disclosure(LATER, "b")]
+    notices = [disclosure(None, "a"), disclosure(AFTER, "b")]
     if reverse:
         notices.reverse()
     book = reconciled_book(notices)
@@ -291,13 +291,13 @@ def test_undated_duplicate_cannot_backdate_a_late_notice(reverse):
 
 @pytest.mark.parametrize("reverse", [False, True])
 def test_conflicting_structured_terms_are_not_duplicates(reverse):
-    notices = [disclosure(EX, "a"), disclosure(LATER, "b")]
+    notices = [disclosure(BEFORE, "a"), disclosure(AFTER, "b")]
     notices[1].update(factor="2", ratio="2:1", new_face="5")
     if reverse:
         notices.reverse()
     book = reconciled_book(notices)
     assert all(e["status"] == "review" for e in notices)
-    control = reconciled_book([disclosure(EX, "a")])
+    control = reconciled_book([disclosure(BEFORE, "a")])
     adjustment_checks.check_pending(book, "A", BEFORE, EX, EX)
     assert book.history("A", as_of=AFTER) == control.history("A", as_of=AFTER)
     assert book.confirmed("A", EX, as_of=AFTER)
@@ -308,8 +308,8 @@ def test_conflicting_structured_terms_are_not_duplicates(reverse):
 
 
 def test_conflict_at_confirmation_never_releases_factor():
-    original = disclosure(EX, "a")
-    competing = disclosure(AFTER, "b")
+    original = disclosure(BEFORE, "a")
+    competing = disclosure(EX, "b")
     competing.update(factor="2", ratio="2:1", new_face="5")
     book = reconciled_book([original, competing])
     for day in (EX, AFTER, LATER):

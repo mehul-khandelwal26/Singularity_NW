@@ -38,7 +38,7 @@ def history(days=DAYS, *, include_split=True):
     bars, cells, gaps = sample(days)
     grid = dataset.reconcile(MEMBERS, days, cells, bars, gaps)
     split = dict(category="split", security_id="A", eligible="True", status="ready",
-                 ex_date=str(DAYS[2]), confirmation_session=str(DAYS[3]), announcement=str(DAYS[4]),
+                 ex_date=str(DAYS[2]), confirmation_session=str(DAYS[3]), announcement=str(DAYS[3]),
                  series="EQ", identity="resolved", review="", ratio="2:1", factor="2",
                  old_face="10", new_face="5", source_id="test")
     rights = dict(category="rights", security_id="A", eligible="False", status="portfolio",
@@ -157,16 +157,60 @@ def test_as_of_information_and_delayed_confirmation():
     before = data.history("OLD", DAYS[0], as_of=DAYS[1], adjusted=True)
     assert before[0]["factor"] == 1 and before[0]["economic_boundaries"] == ()
     control = history(include_split=False)
-    for day, opening in [(DAYS[2], False), (DAYS[4], True)]:
+    for day, opening in [(DAYS[2], False), (DAYS[3], False), (DAYS[4], True)]:
         query = dict(as_of=day, adjusted=True, opening=opening)
         assert data.history("OLD", DAYS[0], **query) == control.history("OLD", DAYS[0], **query)
+    assert data.events("OLD", as_of=DAYS[3]) == []
     assert data.events("OLD", as_of=DAYS[4], opening=True) == []
     assert data.events("OLD", as_of=DAYS[4])[0]["factor"] == "2"
     after = data.history("OLD", DAYS[0], as_of=DAYS[4], adjusted=True)
+    assert after[0]["economic_boundaries"] == ((DAYS[0], "rights"),)
     assert [r["factor"] for r in after] == [2, 2, 1]
     assert after[-1]["ticker"] == "NEW" and after[-1]["isin"] == "B"
     assert after[0]["volume"] == previous[0]["volume"] * 2
     assert after == data.history("OLD", DAYS[0], as_of=DAYS[4], adjusted=True)
+
+
+def test_share_confirmation_is_specific_to_notice_and_component():
+    data = history()
+    original, = data._changes
+    data._changes.extend([dict(original, source_id="other"), dict(original, component="2")])
+    events = data.events("OLD", as_of=DAYS[-1])
+    assert [event["event_id"] for event in events] == [original["source_id"]]
+
+
+@pytest.mark.parametrize("origin,successor,day,published", [
+    ("INOXLEISUR", "PVR", "2023-02-06", "2023-02-07"),
+    ("MINDTREE", "LTI", "2022-11-14", "2022-11-14"),
+    ("TATACOFFEE", "TATACONSUM", "2024-01-01", "2023-12-28"),
+    ("TV18BRDCST", "NETWORK18", "2024-10-16", "2024-10-04"),
+])
+def test_scheme_warning_obeys_boundary_filing_on_both_sides(origin, successor, day, published):
+    effective = date.fromisoformat(day)
+    visible = max(effective, date.fromisoformat(published) + timedelta(days=1))
+    days = [visible - timedelta(days=1), visible]
+    scheme = next(row for row in actions.RELATIONS if row[0] == origin)
+    relation = dict(predecessor=origin, successor=successor, effective=scheme[2], record_date=scheme[3])
+    label = "scheme effective" if scheme[2] else "scheme record"
+    members = {"A": origin, "B": successor}
+    bars = []
+    grid = {}
+    for key in members:
+        for session in days:
+            bars.append(dict(bar(0), date=session, security_id=key))
+            grid[key, session] = {}
+    data = market.Market(members, days, bars, grid, [], [relation])
+    for ticker in members.values():
+        early = data.history(ticker, days[0], as_of=visible, adjusted=True, opening=True)
+        assert early[0]["economic_boundaries"] == ()
+        current = data.history(ticker, days[0], as_of=visible, adjusted=True)
+        assert current[0]["economic_boundaries"] == ((effective, label),)
+
+
+def test_unmapped_scheme_cannot_publish_an_ungated_warning():
+    scheme = dict(predecessor="OLD", successor="NEW", effective=str(DAYS[0]), record_date="")
+    with pytest.raises(ValueError, match="Missing scheme disclosure"):
+        market.Market(MEMBERS, DAYS, [], {}, [], [scheme])
 
 
 def test_missing_be_restricted_and_extended_coverage():

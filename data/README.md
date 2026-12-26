@@ -477,7 +477,9 @@ and the cohort out of signals before evaluation.
 
 The ex-date sets the share units. The following trading close supplies
 the last price and identity evidence required by the audit. The simulation
-can use the factor from that close, or a later recorded announcement date.
+can use the factor only after both confirmation and disclosure. A date-only
+notice becomes usable on the following calendar day, including when it
+introduces a conflict. Opening queries still use the previous close.
 Before a recorded late announcement, simulation returns the same history
 and readiness as if that notice were absent. Once disclosed, an unconfirmed
 change blocks lookbacks crossing the ex-date with `PendingAdjustment`.
@@ -491,9 +493,12 @@ blocked. Earlier closes retain their original confirmation requirement.
 Unresolved share changes keep blocking windows that cross them.
 
 The source files lack a complete history of publication times and revisions.
-We assume dated terms are available by confirmation unless a later announcement
-is recorded. This convention cannot prove when each notice first reached traders.
+The date-only rule cannot prove when each notice first reached traders.
 
+Warnings retain their original economic date even when disclosed later.
+Scheme warnings use the filing establishing the effective or record date,
+separately from final entitlement terms. Share confirmations match the
+source notice and component as well as the security and ex-date.
 Check `economic_boundaries` before interpreting returns. Rights, demergers,
 buybacks and merger relationships carry dated warnings. A scheme record
 date is labelled separately when the effective date is unknown. Cash
