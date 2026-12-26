@@ -135,19 +135,23 @@ def load_history(cutoff=END):
     return prepare(cutoff)[0]
 
 
-def publish(cutoff):
-    book, tables, summary, headers, days = prepare(cutoff)
+def research_table(book):
+    """Use the same complete market contract for publication and verification."""
     schema = dict(tejhq.COLUMNS, frozen=pa.string(), security_id=pa.string(),
                   eligible=pa.bool_(), basis=pa.date32(), factor=pa.string(),
                   references=pa.string(), adjusted_volume=pa.string(),
                   economic_boundaries=pa.string())
     for field in PRICES:
         schema["adjusted_" + field] = pa.decimal128(38, 18)
+    return pa.Table.from_pylist(list(book.research_rows()), schema=pa.schema(schema))
+
+
+def publish(cutoff):
+    book, tables, summary, headers, days = prepare(cutoff)
 
     def write_checked(folder):
         path = folder / "adjusted_observations.parquet"
-        table = pa.Table.from_pylist(list(book.research_rows()), schema=pa.schema(schema))
-        pq.write_table(table, path)
+        pq.write_table(research_table(book), path)
         source = actions.OUTPUT / summary["stage6b"]["version"]
         counts = verify(folder, source, days, book)
         summary.update(counts)

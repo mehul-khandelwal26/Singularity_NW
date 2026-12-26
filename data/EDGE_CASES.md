@@ -42,16 +42,20 @@ The selection reader covers 60 sessions. The retrospective map checks all availa
 
 | ID | Risk | Handling and limits |
 | --- | --- | --- |
-| D01 | A company lists after the window starts. | Planned. Use the official listing date or label the first observation as a proxy. Never create earlier prices. |
-| D02 | A suspension, halt, delisting or long inactivity interrupts trading. | Planned. Record status and effective dates, preserve genuine history and keep the original cohort. Distinguish security events from missing files. |
-| D03 | A security moves between EQ and BE or another series. | The snapshot audit counts EQ, BE, BZ and absent sessions separately and stops on an unknown constituent series. Dated series transitions and export eligibility remain open. |
-| D05 | A security is missing from an otherwise valid report. | The snapshot audit counts absent dates and the identity check flags unresolved gaps. Longer histories still need listing, suspension, series and source checks. Never invent or forward-fill prices or volumes. |
+| D01 | A company lists after the window starts. | First trade and matching provider history support an inferred pre-listing gap. Keep the official date unknown until confirmed. |
+| D02 | A suspension, halt, delisting or long inactivity interrupts trading. | Use scheme suspension and effective dates for documented discontinuations. A disappearing price alone leaves the cause unresolved. |
+| D03 | A security moves between EQ and BE or another series. | Keep all series and record changes between observed sessions. A non-EQ session breaks EQ warm-up. Execution policy remains open. |
+| D05 | A security is missing from an otherwise valid report. | Keep the security-session in coverage without creating a bar. Retrospective classifications carry confidence and evidence. |
 | D08 | Tickers change or get reused, and ISINs can change. | The snapshot audit keeps each spelling separate. The identity reader links the approved Angel rename and four splits after checking both sides. Unexplained gaps and unknown changes require review. Full date coverage alone cannot establish continuity. |
 | D09 | Duplicates or overlapping inputs could double-count observations. | Shared checks reject repeated EQ tickers and shared EQ ISINs within each date and source. TejHQ rows are sorted by date before validation across batches. Cross-source matches are allowed. The comparison reports conflicts. Quarantine of conflicting observations remains planned. |
 | D10 | Missing fields, invalid dates or malformed numbers distort prices and volume. | Shared checks reject missing or non-finite EQ values, non-positive prices, negative or fractional volume and negative turnover. Verify units and non-EQ field conventions with originals. |
-| D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Partial. Open and close must lie within the daily range. Zero volume alone is allowed. Review zero volume and moves of ±20% or more against actions and gaps before drawing conclusions. Cross-day flags are planned. |
-| D18 | A calendar year may contain fewer than 252 usable sessions. | Planned. Count eligible observations per security and indicator, report gaps and delay eligibility until the lookback is available. |
-| D21 | Missing observations could imply an impossible simulated trade. | Planned. Expose eligibility and gap reasons separately. Define valuation and execution rules for unavailable or illiquid securities before backtesting. |
+| D11 | Inconsistent OHLC, zero volume or unusual moves can distort returns. | Check open and close against the daily range. Flag zero volume or turnover and absolute close movements of 20% or more alongside actions and skipped sessions. Keep valid values. |
+| D18 | A calendar year may contain fewer than 252 usable sessions. | Count consecutive EQ closes for each requested window. Restart after gaps, ineligible series or disclosed demergers. Hold windows crossing unconfirmed share changes. |
+| D21 | Missing observations could imply an impossible simulated trade. | Separate observed, indicator input and trading candidate flags. A candidate still requires execution and valuation rules. |
+
+[Cleaning tests](tests/test_cleaning.py) cover D01–D03, D05, D08–D12, D17,
+D18 and D21. They check late disclosures, successive events on one ISIN,
+the full financial schema and unchanged source bars.
 
 [Identity tests](tests/test_identity.py) cover gaps, overlapping tickers
 and rename approval (D08). They also check the event dates against the

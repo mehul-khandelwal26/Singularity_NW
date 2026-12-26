@@ -453,12 +453,51 @@ Sequential actions and reverse splits rely on synthetic checks. A later
 bonus on RELIANCE changes share units across its earlier demerger but
 does nothing to value the JFSL distribution.
 
+## Coverage and warm-up
+
+The 60 original lines across 1,453 open sessions give 87,180 possible
+observations. Of these, 83,608 were EQ and 263 BE. No BZ or other series
+appeared for the cohort. We compared the calendar grid with the seven
+yearly files by ISIN, including historical split identifiers. The missing
+rows fall into three groups.
+
+| Evidence | Missing sessions | What we know |
+| --- | ---: | --- |
+| Confirmed discontinuation | 2,176 | Trading stopped under merger notices for MINDTREE (977), TATACOFFEE (693) and TV18BRDCST (506). See [portfolio events](#portfolio-events). |
+| Inferred pre-listing | 251 | First trades match the provider's symbol-history start for JUBLINGREA (61), LXCHEM (65) and SONACOMS (125). Both records come from the same provider. Official listing dates remain unconfirmed. |
+| Unexplained | 882 | SPICEJET accounts for 870 and EMBDL for 12. |
+
+SPICEJET is absent from 2 May 2023 through the cutoff. The original
+8 July 2024 ZIP also lacks this line. One comparison cannot establish
+a suspension or delisting. EMBDL has five gaps during April and May
+2026, with BE trades between gaps. The return to EQ on 6 May followed
+a missing session. The observed sequence cannot explain the missing days.
+
+Five securities account for every BE observation. JUBLINGREA started
+with ten BE rows and switched to EQ on 6 April 2021. TRIDENT (61),
+SWSOLAR (56), TV18BRDCST (55) and EMBDL (81) moved from EQ to BE and
+back again. We preserve the nine changes and restart the EQ count.
+
+There were 246 sessions before evaluation. All 60 lines had at least
+100 consecutive usable closes, 57 had 200 and none had 252. The first
+57 reached 252 on 27 December 2021. LXCHEM followed on 31 March 2022,
+JUBLINGREA on 8 April and SONACOMS on 28 June. At the cutoff, 54 had
+252 consecutive usable closes. The four discontinued or absent lines,
+EMBDL's series interruption and Vedanta's demerger explain the shortfall.
+
+The 20% screen flagged 33 close changes. Nine coincide with ordinary
+share changes and two with the Tata Motors and Vedanta demergers.
+The other 22 lack a matching action in the audit. For example, ZEEL
+fell about 32.61% on 23 January 2024. ADANIPORTS, BHEL and SAIL all
+crossed the threshold on 4 June 2024. These are review candidates.
+The raw records passed the price and volume checks and remain intact.
+
 ## What remains
 
 - **Portfolio treatment.** Decide how to value distributions, subscriptions,
   cash flows and fractional entitlements. The price series excludes dividends.
 - **Coverage.** The NSE export includes nine relevant events beyond the
   current price cutoff. Reconcile them as part of extending prices to 18 December 2026.
-- **Backtest inputs.** Check missing rows, suspensions, delistings, series
-  changes and actual indicator warm-up counts for each stock. Publish
-  prices with their audit data and run end-to-end checks before backtesting.
+- **Backtest inputs.** Resolve outstanding coverage and valuation questions,
+  define execution restrictions and check each indicator's actual needs.
+  The final price export and end-to-end simulation checks remain open.

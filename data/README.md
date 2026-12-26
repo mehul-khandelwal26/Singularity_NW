@@ -484,6 +484,58 @@ market quotes do not prove that a newly allotted lot was available.
 Each observed ticker must agree with its ISIN and dated rename history.
 See [historical findings](FINDINGS.md#portfolio-events).
 
+## Cleaning and warm-up
+
+Run [cleaning](cleaning.py) offline after publishing the full-period
+adjustments and portfolio catalogue. The first command uses the default
+windows. The second shows how to choose different observation counts.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.cleaning
+.\.venv\Scripts\python.exe -m data.cleaning --lookbacks 10 50 125
+```
+
+Follow `data/processed/cleaning/current.json` for the version and file
+hashes. A failed check leaves the previous publication in place.
+
+| File | Contents |
+| --- | --- |
+| `cleaned_observations.parquet` | Byte-identical copy of the checked research table, including raw fields, series, historical identifiers, factors and economic flags. Only actual market rows. |
+| `coverage.parquet` | One row per frozen `security_id` and session `date`. Observed symbol, ISIN and series are blank for gaps. No prices are synthesized. |
+| `missing_observations.csv` | Retrospective category, confidence, evidence, original identity finding and expected identifiers. |
+| `security_coverage.csv` | First and last observations, series and gap counts, longest and ending EQ runs. |
+| `series_transitions.csv` | Previous and next observed series and dates, with the number of intervening missing sessions. |
+| `financial_anomalies.csv` | Review flags for zero volume or turnover and absolute raw close changes of at least 20%, with intervening action references. |
+| `warmup.csv` | First ready close, first ready evaluation close with positive volume, and readiness immediately before evaluation and at the cutoff. |
+| `cleaning_summary.json` | Counts, lookbacks and source versions with checksums. |
+
+Wrong sessions, conflicting identities, duplicate rows, invalid financial
+fields and differences from the raw reconstruction stop publication.
+The 20% screen follows D11. It catches large changes including splits
+and compares consecutive observed closes even across gaps. It never
+establishes an error or removes a price.
+
+### Using readiness flags
+
+At each completed close, `observed` includes all series. Only EQ contributes
+to `indicator_input`. A missing or non-EQ session breaks the consecutive
+run. Each disclosed demerger limits the run to closes from its ex-date
+because ordinary share factors cannot account for the distribution. If
+the terms arrive late, keep post-ex closes and apply the limit from the
+first informed session without rewriting earlier decisions. A verified
+rename preserves the run. `pending_adjustment` warns that the full run
+crosses an unconfirmed change. Each `ready_N` checks its own last N
+consecutive EQ closes against the [as-of factor](#simulation-inputs).
+Shorter windows can be usable while longer windows are blocked.
+
+`trading_candidate` requires a positive-volume EQ observation on or after
+the evaluation start. It says nothing about fills, subsequent availability
+or portfolio restrictions. Use the required window flag separately and
+do not use today's close or volume for today's opening decision. Query
+the as-of history for prices. The fixed-basis research table, retrospective
+gap reasons, first-ready dates and whole-period summaries are audit data
+and must stay out of historical signals. See [coverage findings](FINDINGS.md#coverage-and-warm-up).
+
 ## Read an NSE ZIP and compare sources
 
 For one original report, pass its path and expected trading day to the
@@ -641,5 +693,5 @@ alone cannot establish closure or a publication delay.
 ## Review and attribution
 
 Codex assisted with the downloader, readers, validation, comparison,
-selection, action audit, adjustments, portfolio rules, tests and documentation. Follow the
+selection, action audit, adjustments, portfolio rules, cleaning, tests and documentation. Follow the
 [independent review workflow](EDGE_CASES.md#reviewing-changes).
