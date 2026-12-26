@@ -192,22 +192,47 @@ SHARE_CHANGES = {"split", "reverse_split", "bonus", "rights", "buyback",
                  "merger", "demerger", "capital_reduction"}
 
 
+def disclosure_order(event):
+    # An undated copy cannot establish an earlier disclosure.
+    announcement = event.get("announcement")
+    if announcement:
+        published = date.fromisoformat(str(announcement))
+    else:
+        published = date.max
+    return published, str(event.get("source_id") or "")
+
+
 def reconcile(events):
     groups = defaultdict(list)
     revisions = defaultdict(set)
+    candidates = []
+    unknown_revisions = defaultdict(list)
     for event in events:
         key = (event["security_id"], event["ex_date"], event["category"], event["subtype"])
+        if key[2] in ("split", "reverse_split", "bonus") and event["status"] == "ready" and event["eligible"]:
+            candidates.append(event)
         groups[key].append(event)
         if "cancellation or revision" in event["review"]:
             family = event["category"]
             if family in ("other", "unresolved") or "provider type disagrees" in event["review"]:
                 family = "unknown"
+                unknown_revisions[key[:2]].append(event)
             revisions[key[:2]].add(family)
     for key, group in groups.items():
+        share_factor = key[2] in ("split", "reverse_split", "bonus")
+        if share_factor:
+            # Sort the local group only. Preserve the original audit row order.
+            group.sort(key=disclosure_order)
         seen = set()
         for event in group:
             signature = (event["raw_subject"], event["record_date"], event["component"],
                          event["symbol"], event["isin"], event["review"])
+            if share_factor:
+                # Matching text alone does not establish matching share units.
+                fields = ("ratio", "factor", "old_face", "new_face", "ratio_num",
+                          "ratio_den", "face_value_from", "face_value_to",
+                          "confirmation_session", "status", "eligible", "identity", "series")
+                signature += tuple(event.get(name) for name in fields)
             if signature in seen:
                 event.update(status="duplicate", eligible=False, review="duplicate source terms")
             seen.add(signature)
@@ -230,3 +255,19 @@ def reconcile(events):
                 event.update(status="review", eligible=False)
                 reason = "simultaneous share changes need sequencing"
                 event["review"] = (event["review"] + "; " + reason).strip("; ")
+
+    # The final audit rejects competing terms. Preserve the interval when
+    # only the original independently verified terms had been disclosed.
+    for event in candidates:
+        if event["status"] != "review":
+            continue
+        key = event["security_id"], event["ex_date"]
+        others = changes[key] + unknown_revisions[key]
+        conflicts = [str(row.get("announcement") or row["ex_date"])
+                     for row in others if row is not event]
+        visible = max(str(event["ex_date"]), str(event.get("announcement") or ""))
+        if conflicts and visible < min(conflicts):
+            event["conflict_from"] = min(conflicts)
+    if any("conflict_from" in row for row in events):
+        for row in events:
+            row.setdefault("conflict_from", "")

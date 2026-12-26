@@ -128,14 +128,16 @@ def compare_boundaries(folder, terms, rows, days, book):
             if index + 1 < len(days):
                 require(str(days[index + 1]) == event["confirmation_session"], "confirmation session")
             for basis in days[index - 1:index + 2]:
-                if basis >= ex and (basis == ex or event["announcement"] > str(basis)):
+                if basis == ex and (event.get("announcement") or "") <= str(basis):
                     check_pending(book, key, prior, ex, basis)
                     continue
                 history = book.history(key, as_of=basis)
                 require(history[-1]["date"] == basis, "as-of session")
                 for bar in history:
                     expected = Fraction(1)
-                    for day, multiplier, _ in events:
+                    for day, multiplier, change in events:
+                        if (change.get("announcement") or "") > str(basis):
+                            continue
                         if bar["date"] < day <= basis:
                             expected *= multiplier
                     raw = rows[key, bar["date"]]

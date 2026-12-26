@@ -125,12 +125,14 @@ def test_invalid_confirmation_session(confirmation):
 def test_late_announcement_delays_simulation_only():
     event = notice(announcement=str(LATER))
     book = ShareBasis([raw(), raw(EX)], [event], LATER, {})
-    adjustment_checks.check_pending(book, "A", BEFORE, EX, AFTER)
+    control = ShareBasis([raw(), raw(EX)], [], LATER, {})
+    for day in (EX, AFTER):
+        assert book.history("A", as_of=day) == control.history("A", as_of=day)
     assert book.factor("A", BEFORE, as_of=LATER) == 5
     assert book.history("A", as_of=LATER)[0]["close"] == 20
     early = ShareBasis([raw(), raw(EX)], [event], EX, {})
     assert next(early.research_rows())["adjusted_close"] == 20
-    adjustment_checks.check_pending(early, "A", BEFORE, EX, EX)
+    assert early.history("A", as_of=EX) == control.history("A", as_of=EX)
 
 
 def test_future_review_outcome_cannot_leak_through_flags():
@@ -232,3 +234,93 @@ def test_directory_rename_lock(tmp_path, monkeypatch):
         actions.publish(tmp_path, {}, {"revision": 3})
     assert len(attempts) == 6
     assert (tmp_path / "current.json").read_bytes() == current
+
+
+def test_hidden_split_does_not_suppress_a_confirmed_bonus():
+    end = LATER + timedelta(days=1)
+    split = notice(announcement=str(end))
+    bonus = notice(category="bonus", ratio="1:1", factor="2", ex_date=str(AFTER),
+                   source_id="two", confirmation_session=str(LATER))
+    rows = [raw(day) for day in (BEFORE, EX, AFTER, LATER, end)]
+    book = ShareBasis(rows, [split, bonus], end, {})
+    control = ShareBasis(rows, [bonus], end, {})
+    assert book.history("A", as_of=LATER) == control.history("A", as_of=LATER)
+    assert book.factor("A", BEFORE, as_of=LATER) == 2
+    assert book.factor("A", BEFORE, as_of=end) == 10
+    assert book.factor("A", EX, as_of=end) == 2
+
+
+def reconciled_book(notices):
+    actions.reconcile(notices)
+    records = []
+    for event in notices:
+        records.append({k: str(v) if v is not None else "" for k, v in event.items()})
+    return ShareBasis([raw(), raw(EX), raw(AFTER), raw(LATER)], records, LATER, {})
+
+
+def disclosure(when, source):
+    return notice(announcement=when, source_id=source, eligible=True, subtype="",
+                  component=1, symbol="OLD", isin="original", raw_subject="Split 10 to 2")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("second", [LATER, None, EX])
+def test_duplicate_split_disclosure_order(reverse, second):
+    notices = [disclosure(EX, "a"), disclosure(second, "b")]
+    if reverse:
+        notices.reverse()
+    book = reconciled_book(notices)
+    assert [e["source_id"] for e in notices if e["eligible"]] == ["a"]
+    adjustment_checks.check_pending(book, "A", BEFORE, EX, EX)
+    assert book.confirmed("A", EX, as_of=AFTER)
+    assert book.factor("A", BEFORE, as_of=AFTER) == 5
+    assert book.history("A", as_of=AFTER)[0]["close"] == 20
+    assert book.history("A", as_of=LATER)[0]["close"] == 20
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_undated_duplicate_cannot_backdate_a_late_notice(reverse):
+    notices = [disclosure(None, "a"), disclosure(LATER, "b")]
+    if reverse:
+        notices.reverse()
+    book = reconciled_book(notices)
+    assert book.factor("A", BEFORE, as_of=AFTER) == 1
+    assert book.history("A", as_of=AFTER)[0]["economic_boundaries"] == ()
+    assert book.factor("A", BEFORE, as_of=LATER) == 5
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicting_structured_terms_are_not_duplicates(reverse):
+    notices = [disclosure(EX, "a"), disclosure(LATER, "b")]
+    notices[1].update(factor="2", ratio="2:1", new_face="5")
+    if reverse:
+        notices.reverse()
+    book = reconciled_book(notices)
+    assert all(e["status"] == "review" for e in notices)
+    control = reconciled_book([disclosure(EX, "a")])
+    adjustment_checks.check_pending(book, "A", BEFORE, EX, EX)
+    assert book.history("A", as_of=AFTER) == control.history("A", as_of=AFTER)
+    assert book.confirmed("A", EX, as_of=AFTER)
+    assert not book.confirmed("A", EX, as_of=LATER)
+    assert next(book.research_rows())["factor"] == "1"
+    with pytest.raises(PendingAdjustment):
+        book.factor("A", BEFORE, as_of=LATER)
+
+
+def test_conflict_at_confirmation_never_releases_factor():
+    original = disclosure(EX, "a")
+    competing = disclosure(AFTER, "b")
+    competing.update(factor="2", ratio="2:1", new_face="5")
+    book = reconciled_book([original, competing])
+    for day in (EX, AFTER, LATER):
+        assert not book.confirmed("A", EX, as_of=day)
+        adjustment_checks.check_pending(book, "A", BEFORE, EX, day)
+
+
+def test_duplicate_bonus_uses_earliest_disclosure_once():
+    notices = [disclosure(LATER, "a"), disclosure(EX, "b")]
+    for event in notices:
+        event.update(category="bonus", raw_subject="Bonus 1:1", ratio="1:1", factor="2")
+    book = reconciled_book(notices)
+    assert book.factor("A", BEFORE, as_of=AFTER) == 2
+    assert book.factor("A", BEFORE, as_of=LATER) == 2

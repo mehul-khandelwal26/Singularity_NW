@@ -79,6 +79,9 @@ class ShareBasis:
         self._products = defaultdict(lambda: [Fraction(1)])
         self._references = defaultdict(list)
         self._decisions = defaultdict(dict)
+        self._visible = defaultdict(dict)
+        self._multipliers = defaultdict(dict)
+        self._conflicts = defaultdict(dict)
         for row in rows:
             validate_bar(row)
             bars = self._rows[row["security_id"]]
@@ -90,22 +93,37 @@ class ShareBasis:
             if day > cutoff:
                 continue
             key = event["security_id"]
-            if event["eligible"] == "False" and event["status"] != "ready":
+            visible = day
+            if event.get("announcement"):
+                visible = max(day, date.fromisoformat(event["announcement"]))
+            conflict = event.get("conflict_from")
+            if conflict:
+                if event["status"] != "review" or event["eligible"] != "False":
+                    raise ValueError("Unexpected conflict interval")
+                self._conflicts[key][day] = date.fromisoformat(conflict)
+                event = dict(event, eligible="True", status="ready", review="")
+            elif event["eligible"] == "False" and event["status"] != "ready":
                 if event["category"] in AUTOMATIC and event["status"] != "duplicate":
-                    self._decisions[key][day] = None
+                    self._decisions[key].setdefault(day, None)
+                    previous = self._visible[key].get(day, visible)
+                    self._visible[key][day] = min(previous, visible)
                 continue
             factor = verified_factor(event)
             days = self._dates[key]
-            if key not in self._rows or day in self._decisions[key]:
+            if key not in self._rows or day in self._multipliers[key] or (
+                    day in self._decisions[key] and not conflict):
                 raise ValueError("Unknown identity or duplicate share boundary")
             if not event.get("confirmation_session"):
                 raise ValueError("Missing confirmation session")
             available = date.fromisoformat(event["confirmation_session"])
             if available <= day:
                 raise ValueError("Expected confirmation after the ex-date")
-            if event.get("announcement"):
-                available = max(available, date.fromisoformat(event["announcement"]))
-            self._decisions[key][day] = available
+            self._visible[key][day] = visible
+            self._decisions[key][day] = max(available, visible)
+            self._multipliers[key][day] = factor
+            if conflict:
+                # Simulation only. Never add disputed terms to research products.
+                continue
             days.append(day)
             products = self._products[key]
             products.append(products[-1] * factor)
@@ -116,15 +134,29 @@ class ShareBasis:
         if security_id not in self._rows or as_of > self.cutoff:
             raise ValueError("Unknown security or unsupported adjustment basis")
         available = self._decisions[security_id].get(ex_date)
-        return available is not None and available <= as_of
+        conflict = self._conflicts[security_id].get(ex_date)
+        return available is not None and available <= as_of and (not conflict or as_of < conflict)
+
+    def _known_changes(self, key, as_of):
+        for ex, confirmed in self._decisions[key].items():
+            if self._visible[key][ex] <= as_of:
+                if ex in self._conflicts[key] and as_of >= self._conflicts[key][ex]:
+                    confirmed = None
+                yield ex, confirmed
 
     def factor(self, security_id, day, *, as_of):
         if not day <= as_of <= self.cutoff or security_id not in self._rows:
             raise ValueError("Unknown security or unsupported adjustment basis")
-        for ex, available in self._decisions[security_id].items():
-            if day < ex <= as_of and (available is None or available > as_of):
+        # The research product includes late notices. Simulation can use
+        # only the individual changes disclosed by this close.
+        factor = Fraction(1)
+        for ex, available in self._known_changes(security_id, as_of):
+            if ex <= day:
+                continue
+            if available is None or available > as_of:
                 raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}")
-        return self._product(security_id, day, as_of)
+            factor *= self._multipliers[security_id][ex]
+        return factor
 
     def _product(self, security_id, day, as_of):
         dates = self._dates[security_id]
@@ -146,8 +178,8 @@ class ShareBasis:
         for when, label in self._boundaries.get(key, []):
             if when <= as_of and label not in AUTOMATIC:
                 flags.append((when, label))
-        for ex, available in self._decisions[key].items():
-            if ex <= as_of and (available is None or available > as_of):
+        for ex, available in self._known_changes(key, as_of):
+            if available is None or available > as_of:
                 flags.append((ex, "pending share change"))
         result["economic_boundaries"] = tuple(sorted(flags))
         return result

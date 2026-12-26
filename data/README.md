@@ -416,6 +416,9 @@ EQ evidence. A factor times ex-close divided by previous close outside
 0.75 to 1.25 triggers review. This tolerance is a diagnostic choice.
 Dates never shift. Blank dates mean unknown or inapplicable.
 
+For identical split or bonus notices, the earliest dated copy takes
+priority. Source ID breaks ties. An undated copy cannot move a known
+announcement earlier. The next-session confirmation is still required.
 Conflicting same-day terms, revisions and cancellations require review.
 An identifiable cancellation affects its own event family. A withdrawn
 dividend leaves a separate bonus intact. An unclear cancellation holds
@@ -475,10 +478,16 @@ and the cohort out of signals before evaluation.
 The ex-date sets the share units. The following trading close supplies
 the last price and identity evidence required by the audit. The simulation
 can use the factor from that close, or a later recorded announcement date.
-Until then, both queries raise `data.share_basis.PendingAdjustment` when
-they cross the ex-date. Skip the affected signal and rebuild its lookback
-once confirmed. Never substitute a factor of one. A window starting on the
-ex-date can still read the new units and carries a pending warning.
+Before a recorded late announcement, simulation returns the same history
+and readiness as if that notice were absent. Once disclosed, an unconfirmed
+change blocks lookbacks crossing the ex-date with `PendingAdjustment`.
+Shorter windows starting on or after the ex-date carry a pending warning.
+Without an announcement date we retain the ex-date as the assumed
+visibility date. The retrospective research export still uses ex-date units.
+If competing terms surface later, the audit keeps the change under review.
+Where the original terms passed verification, `conflict_from` records when
+the conflict first became known. From that date a crossing window is
+blocked. Earlier closes retain their original confirmation requirement.
 Unresolved share changes keep blocking windows that cross them.
 
 The source files lack a complete history of publication times and revisions.

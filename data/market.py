@@ -29,7 +29,8 @@ class Market:
             warnings.append(dict(event, ex_date=known))
         flags = adjustments.economic_flags(warnings, schemes, self._keys)
         self._book = ShareBasis(self._raw.values(), events, days[-1], flags, members)
-        self._changes = [event for event in events if event["eligible"] == "True"]
+        self._changes = [event for event in events
+                         if event["eligible"] == "True" or event.get("conflict_from")]
 
     @property
     def universe(self):

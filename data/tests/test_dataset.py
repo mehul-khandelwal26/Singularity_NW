@@ -5,7 +5,6 @@ from datetime import date, timedelta
 import pytest
 
 from data import actions, dataset, market, pipeline
-from data.share_basis import PendingAdjustment
 
 DAYS = [date(2024, 1, 1) + timedelta(days=i) for i in range(5)]
 MEMBERS = {"A": "OLD"}
@@ -35,7 +34,7 @@ def sample(days=DAYS):
     return bars, cells, gaps
 
 
-def history(days=DAYS):
+def history(days=DAYS, *, include_split=True):
     bars, cells, gaps = sample(days)
     grid = dataset.reconcile(MEMBERS, days, cells, bars, gaps)
     split = dict(category="split", security_id="A", eligible="True", status="ready",
@@ -44,7 +43,8 @@ def history(days=DAYS):
                  old_face="10", new_face="5", source_id="test")
     rights = dict(category="rights", security_id="A", eligible="False", status="portfolio",
                   ex_date=str(DAYS[0]), announcement=str(DAYS[3]))
-    return market.Market(MEMBERS, days, bars, grid, [split, rights], [])
+    events = [split, rights] if include_split else [rights]
+    return market.Market(MEMBERS, days, bars, grid, events, [])
 
 
 def test_export_orders_frozen_keys_preserves_precision_and_rejects_duplicates(tmp_path):
@@ -156,8 +156,10 @@ def test_as_of_information_and_delayed_confirmation():
     assert not data.ready("OLD", DAYS[2], 2)
     before = data.history("OLD", DAYS[0], as_of=DAYS[1], adjusted=True)
     assert before[0]["factor"] == 1 and before[0]["economic_boundaries"] == ()
-    with pytest.raises(PendingAdjustment):
-        data.history("OLD", DAYS[0], as_of=DAYS[4], adjusted=True, opening=True)
+    control = history(include_split=False)
+    for day, opening in [(DAYS[2], False), (DAYS[4], True)]:
+        query = dict(as_of=day, adjusted=True, opening=opening)
+        assert data.history("OLD", DAYS[0], **query) == control.history("OLD", DAYS[0], **query)
     assert data.events("OLD", as_of=DAYS[4], opening=True) == []
     assert data.events("OLD", as_of=DAYS[4])[0]["factor"] == "2"
     after = data.history("OLD", DAYS[0], as_of=DAYS[4], adjusted=True)

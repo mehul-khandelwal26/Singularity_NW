@@ -233,3 +233,18 @@ def test_publication_preserves_inputs_and_repeats(tmp_path, monkeypatch):
 def test_invalid_lookbacks(windows):
     with pytest.raises(ValueError):
         cleaning.build(windows)
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_future_notice_does_not_change_readiness(ready):
+    event = dict(category="split", ratio="2:1", old_face="10", new_face="5", factor="2",
+                 ex_date=str(DAYS[1]), announcement=str(DAYS[3]),
+                 confirmation_session=str(DAYS[4]), security_id="A", source_id="late",
+                 eligible=str(ready), status="ready" if ready else "review",
+                 identity="resolved", review="", series="EQ")
+    rows = [bar(day) for day in DAYS]
+    grid = report(rows, [event])["coverage"]
+    assert grid[:3] == report(rows)["coverage"][:3]
+    assert grid[2]["ready_3"] and not grid[2]["pending_adjustment"]
+    assert grid[3]["pending_adjustment"] and grid[3]["ready_3"]
+    assert grid[4]["pending_adjustment"] == (not ready)
