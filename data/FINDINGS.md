@@ -537,7 +537,7 @@ The raw records passed the price and volume checks and remain intact.
 
 ## What the price file leaves out
 
-The [seven-column export](README.md#price-contract) contains 83,608
+The initial [seven-column export](README.md#price-contract) contained 83,608
 original EQ rows from 21 December 2020 through 30 October 2026.
 Rejoining by the frozen key and session reproduced every raw OHLC
 value and volume. The 263 BE rows and 3,309 gaps explain the entire
@@ -552,17 +552,36 @@ At the opening of each confirmation session the previous close was
 still insufficient to rebase a crossing window. Using the final research
 table there would have supplied later information.
 
-The export keeps the original closes in both examples. The research
-table has 7,079 adjusted and 76,529 unchanged EQ observations. Neither
+The export keeps the original closes in both examples. The October research
+table had 7,079 adjusted and 76,529 unchanged EQ observations. Neither
 file establishes a fill, the value of a distribution or the availability
 of a price after a line stops trading.
+
+## Completing the last 34 sessions
+
+The original NSE ZIPs cover 2 November through 18 December 2026,
+including the Sunday Muhurat session. Each day contributed 56 EQ rows.
+MINDTREE, TATACOFFEE, TV18BRDCST and SPICEJET remained absent.
+We kept their 136 gaps in the coverage grid. No replacement or
+forward-fill was needed.
+
+The 1,487 sessions contain 85,512 EQ observations, 263 BE observations
+and 3,445 explained gaps. All 1,904 added rows matched the original
+archives on symbol, ISIN, OHLC, volume and rupee turnover. The October
+CSV is an exact prefix of the December export. The earlier readiness
+flags also stayed identical. At the final close 56 securities had 100
+consecutive usable observations and 54 had 252.
+
+The nine NSE-only notices above cover eight dividends and a ZEEL
+buyback. None changes share units. The final research table tags earlier
+ZEEL rows with the 25 November buyback. The NSE export provides no
+announcement timestamp. Under the ex-date convention the tag first
+appears in simulation history at that close and is absent at the open.
 
 ## What remains
 
 - **Portfolio treatment.** Decide how to value distributions, subscriptions,
   cash flows and fractional entitlements. The price series excludes dividends.
-- **Coverage.** The NSE export includes nine relevant events beyond the
-  current price cutoff. Reconcile them as part of extending prices to 18 December 2026.
 - **Backtest inputs.** Resolve outstanding coverage and valuation questions,
   define execution restrictions and check each indicator's actual needs.
   End-to-end simulation checks belong to the future engine.

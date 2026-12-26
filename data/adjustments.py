@@ -13,11 +13,11 @@ import pyarrow.parquet as pq
 from . import actions, security_history, tejhq
 from .action_verification import SHARE_CHANGES
 from .adjustment_checks import verify
-from .bhavcopy.calendar import FIRST, calendar
+from .bhavcopy.calendar import FIRST, LAST, calendar
 from .share_basis import ShareBasis, PRICES, visible_from
 
 OUTPUT = actions.DATA / "processed" / "adjustments"
-END = actions.source.END
+END = LAST
 EVENT_FIELDS = ("security_id", "frozen", "ex_date", "category", "ratio", "old_face",
                 "new_face", "factor", "source_id", "component", "identity", "series",
                 "eligible", "status", "review", "treatment", "cash", "entitlement",

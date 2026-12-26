@@ -1,3 +1,4 @@
+import hashlib
 from datetime import date, timedelta
 from decimal import Decimal
 from fractions import Fraction
@@ -91,7 +92,22 @@ def test_reference_is_evidence_not_a_second_event(tmp_path, monkeypatch):
                     "ABC,EQ,01-Jan-2024,Bonus 2:1,02-Jan-2024\n"
                     "ABC,EQ,02-Nov-2026,Dividend,-\n")
     monkeypatch.setattr(actions, "NSE", path)
-    matches, outside = actions.references({"ABC"})
+    original = path.read_bytes()
+    expected = hashlib.sha256(original).hexdigest()
+    monkeypatch.setattr(actions, "NSE_SHA256", expected)
+    read_bytes = Path.read_bytes
+
+    def replace_after_read(self):
+        content = read_bytes(self)
+        if self == path:
+            path.write_bytes(original.split(b"ABC,EQ,02-Nov")[0])
+        return content
+
+    monkeypatch.setattr(Path, "read_bytes", replace_after_read)
+    matches, outside, digest = actions.references({"ABC"})
+    assert digest == expected
+    with pytest.raises(ValueError, match="changed NSE action export"):
+        actions.references({"ABC"})
     assert list(matches.values()) == [[(2, "2024-01-02")]]
     assert len(outside) == 1 and outside[0]["status"] == "outside coverage"
     assert not evaluate(nse_record_date="2022-01-07")["eligible"]

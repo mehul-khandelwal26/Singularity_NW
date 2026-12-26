@@ -101,6 +101,20 @@ def test_publication_is_repeatable_and_preserves_existing_files(tmp_path):
     assert (first / "prices.csv").read_bytes() == original
 
 
+def test_extend_archived_export_only_when_prior_rows_are_identical(tmp_path):
+    output = tmp_path / "prices.csv"
+    exports = tmp_path / "exports"
+    bars, cells, gaps = sample()
+    grid = dataset.reconcile(MEMBERS, DAYS, cells, bars, gaps)
+    prior = dataset.publish(output, exports, {"version": "old"}, bars[:1], grid, "cohort")
+    before = output.read_bytes()
+    with pytest.raises(ValueError, match="differs"):
+        dataset.publish(output, exports, {"version": "bad"}, bars[1:], grid, "cohort")
+    dataset.publish(output, exports, {"version": "new"}, bars, grid, "cohort")
+    assert output.read_bytes().startswith(before) and output.read_bytes() != before
+    assert (prior / "prices.csv").read_bytes() == before
+
+
 def test_stale_corrupt_and_missing_inputs(tmp_path):
     folder = actions.publish(tmp_path, {}, {"example": 1})
     pointer = json.loads((tmp_path / "current.json").read_text())
@@ -269,23 +283,23 @@ def test_future_extension_requires_matching_pins_and_actual_sessions(monkeypatch
 
     provider = pipeline.tejhq
     plan = {day: ("regular", "fixture") for day in DAYS}
-    monkeypatch.setattr(pipeline, "calendar", lambda *args: plan)
+    monkeypatch.setattr(pipeline, "calendar", lambda start, end, path: {d: plan[d] for d in DAYS if d <= end})
     rows = [SimpleNamespace(date=day, series="EQ") for day in DAYS[:-1]]
-    monkeypatch.setattr(provider, "read_observations", lambda *args: rows)
+    monkeypatch.setattr(pipeline.hybrid, "read_observations", lambda *args: rows)
     monkeypatch.setattr(provider, "COVERAGE_END", DAYS[-2])
     monkeypatch.setattr(actions.source, "END", DAYS[-2])
-    pipeline.check_sessions()
+    pipeline.check_sessions(provider.COVERAGE_END)
     monkeypatch.setattr(provider, "COVERAGE_END", DAYS[-1])
     with pytest.raises(ValueError, match="pins"):
-        pipeline.check_sessions()
+        pipeline.check_sessions(provider.COVERAGE_END)
     monkeypatch.setattr(actions.source, "END", DAYS[-1])
     with pytest.raises(ValueError, match="coverage"):
-        pipeline.check_sessions()
+        pipeline.check_sessions(provider.COVERAGE_END)
     rows.append(SimpleNamespace(date=DAYS[-1], series="EQ"))
-    pipeline.check_sessions()
+    pipeline.check_sessions(provider.COVERAGE_END)
     monkeypatch.setattr(provider, "REVISION", "unreviewed")
     with pytest.raises(ValueError, match="pins"):
-        pipeline.check_sessions()
+        pipeline.check_sessions(provider.COVERAGE_END)
 
 
 def test_load_rejects_changed_convenience_copy(tmp_path, monkeypatch):

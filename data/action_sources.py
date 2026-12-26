@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 import tempfile
 from collections import Counter, defaultdict
@@ -139,12 +140,16 @@ def event_key(symbol, day, purpose):
 
 
 def compare_csv(path, rows, symbols):
+    return compare_csv_bytes(path.read_bytes(), rows, symbols)
+
+
+def compare_csv_bytes(content, rows, symbols):
     provider = Counter()
     for row in rows:
         if CSV_START <= row["ex_date"] <= END:
             provider[event_key(row["symbol"], row["ex_date"], row["raw_subject"])] += 1
     reference = Counter()
-    with path.open(encoding="utf-8-sig", newline="") as file:
+    with io.StringIO(content.decode("utf-8-sig"), newline="") as file:
         reader = csv.DictReader(file)
         required = {"SYMBOL", "SERIES", "EX-DATE", "PURPOSE"}
         if not reader.fieldnames or not required.issubset(reader.fieldnames):
@@ -197,8 +202,9 @@ def inventory(nse_csv, *, download=None):
     missing = [row["ticker"] for row in universe if row["cutoff_isin"] not in matched_ids]
     print("No candidate found:", sorted(missing))
     if nse_csv:
-        matched, only_provider, only_nse = compare_csv(nse_csv, rows, symbols)
-        print("NSE CSV SHA-256:", hashlib.sha256(nse_csv.read_bytes()).hexdigest())
+        content = nse_csv.read_bytes()
+        matched, only_provider, only_nse = compare_csv_bytes(content, rows, symbols)
+        print("NSE CSV SHA-256:", hashlib.sha256(content).hexdigest())
         print("Matched:", matched.total(), "TejHQ only:", only_provider.total(),
               "NSE only:", only_nse.total())
         if not matched or only_provider or only_nse:

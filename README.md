@@ -27,8 +27,8 @@ backtester remain future work. The price export contains no simulated trades.
 
 The target period is 19 December 2020 through 18 December 2026. The first
 year provides indicator history before evaluation starts on
-19 December 2021. Our current price files end on 30 October 2026, leaving
-34 trading sessions outside coverage.
+19 December 2021. The pinned TejHQ files cover the first 1,453 sessions.
+Verified NSE Bhavcopies supply the final 34 through 18 December 2026.
 
 ## Where to start
 

@@ -63,7 +63,7 @@ def sources():
             or basis["stage6b"] != inputs["actions"] or terms["stage6b"] != inputs["actions"]
             or terms["adjustments"] != inputs["adjustments"]
             or basis["basis"] != summary["last"] or terms["through"] != summary["last"]
-            or summary["last"] != str(tejhq.COVERAGE_END) or original["revision"] != tejhq.REVISION
+            or summary["last"] != str(adjustments.END) or original["revision"] != tejhq.REVISION
             or pointer["hashes"]["cleaned_observations.parquet"]
             != inputs["adjustments"]["hashes"]["adjusted_observations.parquet"]):
         raise ValueError("Incompatible published histories")
@@ -174,8 +174,20 @@ def publish(output, exports, pointer, bars, grid, universe_hash):
         manifest = folder / "manifest.json"
         manifest.write_text(json.dumps(metadata, sort_keys=True, indent=2), encoding="utf8")
         destination = exports / pointer["version"]
-        if output.exists() and digest(output) != checksum:
-            raise ValueError(f"Existing {output} differs. Archive it after review.")
+        previous = output.read_bytes() if output.exists() else None
+        extending = previous is not None and previous != prices.read_bytes()
+        if extending:
+            # Only extend a complete, archived raw export of the same cohort.
+            archived = False
+            for path in exports.glob("*/manifest.json"):
+                prior = read_json(path)
+                if (prior.get("universe_sha256") == universe_hash and prior.get("basis") == "raw EQ"
+                        and prior.get("prices_sha256") == hashlib.sha256(previous).hexdigest()
+                        and (path.parent / "prices.csv").read_bytes() == previous):
+                    archived = True
+                    break
+            if not archived or not previous or not prices.read_bytes().startswith(previous):
+                raise ValueError(f"Existing {output} differs. Archive it after review.")
         if destination.exists():
             if (read_json(destination / manifest.name) != metadata
                     or digest(destination / prices.name) != checksum):
@@ -184,12 +196,16 @@ def publish(output, exports, pointer, bars, grid, universe_hash):
             actions.publish_path(folder, destination)
         # Create the convenience copy only after the complete snapshot exists.
         # Windows rename already refuses to overwrite a racing writer.
-        if not output.exists():
+        if extending or not output.exists():
             temporary = Path(tmp) / "prices.csv"
             temporary.write_bytes((destination / prices.name).read_bytes())
             if digest(temporary) != checksum:
                 raise ValueError("Damaged price copy")
-            if os.name == "nt":
+            if extending:
+                if output.read_bytes() != previous:
+                    raise ValueError("Price copy changed during publication")
+                temporary.replace(output)
+            elif os.name == "nt":
                 actions.publish_path(temporary, output)
             else:
                 output.hardlink_to(temporary)

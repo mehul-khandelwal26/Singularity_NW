@@ -32,6 +32,15 @@ gaps and unexpected dates (D04), damaged files and manifest mismatches
 (D06), and required types, columns and file years (D07). A successful
 read only covers available rows. The pinned files end on 30 October 2026.
 
+[Hybrid reader tests](tests/test_hybrid.py) cover D04, D05, D09 and D23.
+They check the source boundary, special sessions, missing cache decisions,
+duplicate non-EQ rows, replacement of accepted ZIP bytes and concurrent
+revisions. The rebuild excludes cache writers until publication finishes.
+[Action tests](tests/test_actions.py) replace the CSV after the initial
+read to check that a later version cannot change the verified notices.
+The extension requires the reviewed symbol and ISIN on each archive date. An unverified identity or unsupported corporate action
+requires investigation before publication.
+
 ## Security history and row quality
 
 [Synthetic observation tests](tests/test_observations.py) cover the shared

@@ -1,6 +1,7 @@
 """Build a local, retrospective corporate action audit from pinned inputs."""
 import csv
 import hashlib
+import io
 import json
 import tempfile
 import time
@@ -13,12 +14,15 @@ from filelock import FileLock
 
 from . import action_sources as source, security_history as history, tejhq
 from .action_verification import assess, reconcile
+from .action_terms import parse
+from . import hybrid
 from .bhavcopy.calendar import FIRST, LAST, calendar
 from .compare import read_nse, RAW
 
 DATA = Path(__file__).parent
 NSE = RAW / "CF-CA-equities-15-12-2023-to-19-12-2026.csv"
 OUTPUT = DATA / "processed" / "actions"
+NSE_SHA256 = "0a6df44a133c92c09b3dd51623ffd130b7d7b232b5b2bd49ae92c5449fc95194"
 
 # These schemes affect positions even when the action feed has no merger row.
 # Evidence and record dates are separate from observed trading boundaries.
@@ -124,9 +128,15 @@ def inputs(members):
 
 
 def references(names):
+    # Hash and parse one snapshot. Reopening the path can pick up a different export.
+    content = NSE.read_bytes()
+    digest = hashlib.sha256(content).hexdigest()
+    if digest != NSE_SHA256:
+        raise ValueError("Review the changed NSE action export before extending coverage")
+    records = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""))
     matches = defaultdict(list)
     outside = []
-    for number, r in enumerate(read(NSE), 2):
+    for number, r in enumerate(records, 2):
         if r["SYMBOL"] not in names:
             continue
         day = datetime.strptime(r["EX-DATE"], "%d-%b-%Y").date()
@@ -142,7 +152,39 @@ def references(names):
             if record not in ("", "-"):
                 record = str(datetime.strptime(record, "%d-%b-%Y").date())
             matches[key].append((number, record))
-    return matches, outside
+    return matches, outside, digest
+
+
+def extension_events(notices, days, daily):
+    """Bind the NSE action export to verified exchange identities on each ex-date."""
+    owners = {}
+    for (ticker, day), row in daily.items():
+        if day > source.END and row["status"] == "confirmed" and row["series"] == "EQ":
+            owners[row["ticker"], day] = ticker
+    for notice in notices:
+        day = datetime.strptime(notice["EX-DATE"], "%d-%b-%Y").date()
+        symbol = notice["SYMBOL"]
+        ticker = owners.get((symbol, day))
+        if not ticker or notice["SERIES"] != "EQ":
+            raise ValueError(f"Unverified NSE event identity {symbol} {day}")
+        parts = parse(notice["PURPOSE"])
+        if len(parts) != 1 or parts[0]["category"] not in ("dividend", "buyback"):
+            raise ValueError(f"Review NSE action before extending prices: {symbol} {day}")
+        current = daily[ticker, day]
+        record = datetime.strptime(notice["RECORD DATE"], "%d-%b-%Y").date()
+        row = dict(exchange="NSE", symbol=symbol, company=notice["COMPANY NAME"],
+                   isin=current["isin"], ex_date=day, record_date=record,
+                   raw_subject=notice["PURPOSE"], type=parts[0]["category"],
+                   source_id=notice["source_id"], nse_id=notice["source_id"],
+                   nse_record_date=str(record), snapshot_isins=current["security_id"],
+                   match="NSE ex-date symbol", isin_differs=current["isin"] != current["security_id"],
+                   outside_alias_period=False)
+        event, = assess(row, ticker, None, [], days, daily)
+        if event["review"] or event["eligible"]:
+            raise ValueError(f"Review NSE terms {symbol} {day}")
+        event.update(isin="", identity_reason="ISIN from ex-date Bhavcopy, absent from action CSV",
+                     terms_source="NSE corporate action CSV")
+        yield event
 
 
 def build_reports():
@@ -154,13 +196,14 @@ def build_reports():
         raise ValueError("Expected frozen universe")
     companies = {r["ticker"]: r["name"] for r in members}
     candidates, names, symbols = inputs(members)
-    matches, outside = references(names)
-    days = sorted(d for d, (kind, _) in calendar(FIRST, source.END, tejhq.CALENDAR).items()
+    matches, outside, nse_digest = references(names)
+    days = sorted(d for d, (kind, _) in calendar(FIRST, LAST, tejhq.CALENDAR).items()
                   if kind != "closed")
     ids = set(inverse)
     for _, _, old, new in history.SPLITS.values():
         ids.update([old, new])
-    rows = history.observations(names, ids, source.END)
+    archives = hybrid.extension_archives(RAW, hybrid.extension_days(LAST))
+    rows = history.observations(names, ids, LAST, archives=archives)
     daily, intervals = history.build(universe, symbols, days, rows)
     for day in (date(2021, 11, 4), date(2021, 11, 30), date(2024, 7, 8)):
         original = {(x.ticker, x.isin) for x in read_nse(RAW, day)}
@@ -186,6 +229,7 @@ def build_reports():
         events.extend(parts)
     if any(matches.values()):
         raise ValueError("Unmatched NSE events in overlap")
+    events.extend(extension_events(outside, days, daily))
     reconcile(events)
     review = [e for e in events if e["review"]]
     relationships = []
@@ -196,17 +240,18 @@ def build_reports():
                                   treatment="portfolio review only"))
     tables = dict(historical_identity_map=intervals, corporate_actions_normalized=events,
                   scheme_relationships=relationships,
-                  corporate_actions_review=review, outside_coverage=outside)
-    summary = dict(revision=tejhq.REVISION, nse_sha256=hashlib.sha256(NSE.read_bytes()).hexdigest(),
-                   first=str(FIRST), last=str(source.END), sessions=len(days),
+                  corporate_actions_review=review, nse_extension=[dict(row, status="NSE only") for row in outside])
+    summary = dict(revision=tejhq.REVISION, nse_sha256=nse_digest,
+                   first=str(FIRST), last=str(LAST), tejhq_end=str(source.END), sessions=len(days),
                    universe_sha256=hashlib.sha256((DATA / "universe.csv").read_bytes()).hexdigest(),
                    provider_labels=Counter(row["type"] for row in candidates),
                    trading_status=Counter(row["status"] for row in daily.values()),
-                   candidates=len(candidates), components=len(events), outside=len(outside),
+                   candidates=len(candidates), components=len(events), nse_extension=len(outside),
                    overlap=sum(bool(x["nse_id"]) for x in candidates),
                    categories=Counter(x["category"] for x in events),
                    statuses=Counter(x["status"] for x in events), ownership=ownership,
                    unmatched=sorted(set(universe) - {x["frozen"] for x in events}))
+    summary["nse_archive_sha256"] = hybrid.verified_hashes(RAW, archives)
     entries = tejhq.load_manifest(tejhq.ROOT)
     summary["price_sha256"] = {name: entry["sha256"] for name, entry in entries.items()}
     summary["calendar_sha256"] = hashlib.sha256(tejhq.CALENDAR.read_bytes()).hexdigest()
@@ -215,8 +260,10 @@ def build_reports():
 
 
 def main():
-    tables, summary = build_reports()
-    print(publish(OUTPUT, tables, summary))
+    # Share the importer's lock through publication, including the pointer swap.
+    with FileLock(RAW / "writer.lock", timeout=10):
+        tables, summary = build_reports()
+        print(publish(OUTPUT, tables, summary))
     print(json.dumps(summary, indent=2))
 
 

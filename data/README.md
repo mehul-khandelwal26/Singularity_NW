@@ -3,8 +3,8 @@
 The pipeline reads unadjusted daily NSE cash-market data, builds a fixed
 60-stock universe and adjusts for verified splits and bonuses. Start with
 the selection window (2 September to 30 November 2021 inclusive). The
-project spans 19 December 2020 to 18 December 2026. The pinned prices end
-on 30 October 2026, leaving 34 sessions uncovered.
+project spans 19 December 2020 to 18 December 2026. TejHQ covers the first 1,453 sessions.
+The last 34 use verified NSE cash-market Bhavcopies.
 
 See [findings and evidence](FINDINGS.md) for source comparisons and
 selection decisions, [edge cases](EDGE_CASES.md) for test coverage and
@@ -36,6 +36,7 @@ The offline tests need no market data.
 | --- | --- |
 | `tejhq/nse_YYYY.parquet` and `tejhq/source_manifest.json` | One unadjusted file per requested year. The stock selection needs 2021. |
 | `indices_dataNov2021.zip` | Original NIFTY 100, Midcap 150 and Smallcap 250 constituent PDFs. |
+| Accepted NSE cache | All 34 original ZIPs from 2 November to 18 December 2026. Import as shown below. |
 | `inbox/` | Original NSE ZIPs for 4 and 30 November 2021 and 8 July 2024, unless already in the accepted cache. |
 | `CF-CA-equities-15-12-2023-to-19-12-2026.csv` | Required for the full rebuild. Optional for the standalone inventory. |
 | `corporate_actions/` | Seven `actions/nse_YYYY.parquet` files, `symbol_history/nse.parquet` and `manifest.json` from [action acquisition](#corporate-action-inventory). |
@@ -60,6 +61,15 @@ direct inbox reads. If acquiring the action files separately, first
 once. The calendar, restriction evidence and portfolio terms ship with
 the code.
 
+Import the 34 original UDiFF ZIPs from the folder containing your
+permitted downloads. Keep the exchange filenames. This creates the local
+SQLite manifest and caches the original bytes under `data/raw/bhavcopy/`.
+Use the reviewed calendar so the Sunday Muhurat session is included.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.download --import-dir "$HOME/Downloads" --calendar data/nse_calendar.csv --start 2026-11-02 --end 2026-12-18
+```
+
 With all inputs available, run from the repository root.
 
 ```powershell
@@ -81,8 +91,9 @@ It publishes `prices.csv` and `manifest.json` together under
 `data/prices.csv`. The manifest links the price and universe hashes to
 the cleaning publication. Keep the version directories. A failed later
 stage can leave newer upstream pointers. Loading refuses mixed versions.
-Rerun after fixing the cause. A conflicting local CSV requires manual
-review and archival before regeneration. Never replace the cohort.
+Rerun after fixing the cause. The exporter may extend an archived raw CSV
+only if the universe matches and every previous byte is preserved.
+Archive conflicting local files after review before regenerating. Never replace the cohort.
 
 ### Price contract
 
@@ -151,7 +162,36 @@ still applies.
 
 ### Extending coverage
 
-The project end stays 18 December 2026. To cover the remaining 34 sessions,
+The project end stays 18 December 2026. The [hybrid reader](hybrid.py)
+can inspect a range independently of the published dataset. It reads
+TejHQ through 30 October 2026 and accepted original NSE archives after
+that date. For example, once the 18 December ZIP has been imported into
+the cache, check that session with
+
+```powershell
+.\.venv\Scripts\python.exe -m data.hybrid --start 2026-12-18 --end 2026-12-18
+```
+
+In Python, consume `data.hybrid.read_observations(start, end)` fully.
+It yields [raw observations](#common-raw-observations) with a source tag.
+NSE amounts retain decimal precision. All series are included unless
+`eq_only=True`. The reader checks the calendar and requires a cache
+decision for every requested NSE session before yielding rows. It verifies
+each archive and accepted checksum as it reads. Inbox files alone do
+not qualify. A failed read invalidates the requested range.
+
+The pipeline and Market use the full period. After the TejHQ cutoff,
+each selected line must match the expected historical symbol and ISIN.
+The rebuild holds the NSE cache writer lock through publication. Finish
+imports before starting it. The action audit checks that the accepted
+ZIPs still match the versions it read and records their checksums by
+session. It verifies and parses the same bytes of the pinned NSE action
+CSV for the remaining notices. Its rows have
+no ISIN, so the audit records the trading ISIN from the ex-date archive
+separately. Only verified dividends and buybacks are supported in this
+extension. Changed exports or other event types need review.
+
+If migrating these sessions to a newer TejHQ revision,
 archive the current inputs and local price copy. Review the replacement
 revision, recheck historical overlap and retain original acquisition
 metadata. Update `REVISION` and `COVERAGE_END` in [tejhq.py](tejhq.py),
@@ -162,8 +202,8 @@ from verified inputs. Both yearly loops already cover 2026.
 Recheck the calendar, action overlap, late notices, open restrictions,
 identity changes and portfolio evidence. Rerun the full workflow and
 compare the prior range, new sessions and changed adjustment bases.
-Any change to the frozen selection needs investigation. The current
-reader rejects dates after the verified cutoff.
+Any change to the frozen selection needs investigation. The TejHQ-only
+reader rejects dates after its verified cutoff.
 
 ## Read local TejHQ Parquet files
 
@@ -394,7 +434,7 @@ a lock after closing and checking the files. Old snapshots remain readable.
 | `corporate_actions_normalized.csv` | One row per component. Key by provider file, one-based source row and component. The original subject and provider fields repeat across components. NSE reference numbers include the header. |
 | `corporate_actions_review.csv` | Open issues including portfolio decisions. |
 | `scheme_relationships.csv` | Supplemental merger evidence and terms. Never append successor prices to a predecessor. |
-| `outside_coverage.csv` | Original later NSE records held apart from the covered period. |
+| `nse_extension.csv` | Original NSE-only action rows after the TejHQ cutoff. |
 | `corporate_actions_summary.json` | Input identifiers, coverage and separate counts for candidates, components and trading days by security. |
 
 The frozen ISIN is an internal key. The [history module](security_history.py)
@@ -433,7 +473,7 @@ Run offline with the same inputs and environment as the action audit.
 
 ```powershell
 .\.venv\Scripts\python.exe -m data.actions
-.\.venv\Scripts\python.exe -m data.adjustments --cutoff 2026-10-30
+.\.venv\Scripts\python.exe -m data.adjustments --cutoff 2026-12-18
 ```
 
 The inclusive cutoff defaults to the last covered date. Earlier dates

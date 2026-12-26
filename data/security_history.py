@@ -5,7 +5,7 @@ from datetime import date
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from . import identity, tejhq
+from . import hybrid, identity, tejhq
 from .bhavcopy.calendar import FIRST
 
 # Restrict continuity to inspected paths. A successor is not a spelling.
@@ -52,17 +52,18 @@ def expected(ticker, anchor, day):
     return symbol, isin, symbol_date
 
 
-def observations(symbols, isins, end):
+def observations(symbols, isins, end, *, archives=None):
     entries = tejhq.load_manifest(tejhq.ROOT)
     for year in range(FIRST.year, end.year + 1):
         path = tejhq.ROOT / f"nse_{year}.parquet"
         with path.open("rb") as source:
             tejhq.verify_file(source, entries[path.name])
-            table = tejhq.selected_rows(source, year, FIRST, end)
+            table = tejhq.selected_rows(source, year, FIRST, min(end, tejhq.COVERAGE_END))
         # Keep both sides of possible ticker reuse and shared ISINs.
         mask = pc.or_(pc.is_in(table["symbol"], value_set=pa.array(sorted(symbols))),
                       pc.is_in(table["isin"], value_set=pa.array(sorted(isins))))
         yield from table.filter(mask).to_pylist()
+    yield from hybrid.extension_rows(symbols, isins, end, archives=archives)
 
 
 def build(universe, history, sessions, rows):
@@ -89,6 +90,11 @@ def build(universe, history, sessions, rows):
                 issue = "overlapping trading identities"
             elif records[0]["isin"] != isin:
                 issue = "unexpected identifier or reused symbol"
+            elif day > tejhq.COVERAGE_END:
+                # The provider history ends in October. Require the dated
+                # exchange row to match both parts of the reviewed identity.
+                if valid and (len(valid) != 1 or valid[0]["symbol"] != symbol):
+                    issue = "conflicting symbol history"
             elif len(valid) != 1 or valid[0]["symbol"] != symbol:
                 issue = "ambiguous or absent symbol history"
             record = records[0] if len(records) == 1 else {}
@@ -98,6 +104,8 @@ def build(universe, history, sessions, rows):
                         status="review" if issue else "confirmed",
                         reason=issue or "dated ISIN and symbol agree with trading row",
                         context=CONTEXT.get(ticker, ""), evidence="frozen universe + TejHQ prices/history")
+            if day > tejhq.COVERAGE_END:
+                info["evidence"] = "frozen universe + dated identity + NSE Bhavcopy"
             daily[ticker, day] = dict(info, close=record.get("close"))
             if info != last:
                 intervals.append(dict(info, first=day, last=day, sessions=1))

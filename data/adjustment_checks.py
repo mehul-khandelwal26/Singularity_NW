@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pyarrow.parquet as pq
 
-from . import actions, tejhq
+from . import actions, hybrid, tejhq
 from .share_basis import PendingAdjustment
 
 FIELDS = ("open", "high", "low", "close")
@@ -53,11 +53,15 @@ def original_rows(intervals, days):
         path = tejhq.ROOT / f"nse_{year}.parquet"
         table = pq.read_table(path, columns=list(tejhq.COLUMNS),
                               filters=[("symbol", "in", symbols), ("date", ">=", days[0]),
-                                       ("date", "<=", days[-1])])
+                                       ("date", "<=", min(days[-1], tejhq.COVERAGE_END))])
         for row in table.to_pylist():
             key = row["symbol"], row["date"]
             require(key not in raw, key)
             raw[key] = row
+    for row in hybrid.extension_rows(set(symbols), set(), days[-1]):
+        key = row["symbol"], row["date"]
+        require(key not in raw, key)
+        raw[key] = row
     return raw
 
 
