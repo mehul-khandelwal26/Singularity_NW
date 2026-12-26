@@ -36,8 +36,9 @@ The offline tests need no market data.
 | --- | --- |
 | `tejhq/nse_YYYY.parquet` and `tejhq/source_manifest.json` | One unadjusted file per requested year. The stock selection needs 2021. |
 | `indices_dataNov2021.zip` | Original NIFTY 100, Midcap 150 and Smallcap 250 constituent PDFs. |
-| `inbox/` | Permitted NSE ZIPs for comparisons, imports and the split review. |
-| `CF-CA-equities-15-12-2023-to-19-12-2026.csv` | Optional NSE cross-check for the action inventory. |
+| `inbox/` | Original NSE ZIPs for 4 and 30 November 2021 and 8 July 2024, unless already in the accepted cache. |
+| `CF-CA-equities-15-12-2023-to-19-12-2026.csv` | Required for the full rebuild. Optional for the standalone inventory. |
+| `corporate_actions/` | Seven `actions/nse_YYYY.parquet` files, `symbol_history/nse.parquet` and `manifest.json` from [action acquisition](#corporate-action-inventory). |
 
 Use [TejHQ revision `376e581bdbc05aa7705e3724d6f83d112f3adce3`](https://huggingface.co/datasets/tejhq/indian-markets/tree/376e581bdbc05aa7705e3724d6f83d112f3adce3/nse).
 Copy `nse/year=YYYY/nse_YYYY.parquet` unchanged. The price reader expects
@@ -47,6 +48,122 @@ a local JSON object with a `files` array. Each entry needs a unique
 against the repository metadata at acquisition. Record the source URL,
 retrieval time in UTC, date range and verification result alongside them.
 The reader checks the local manifest offline.
+
+## Rebuild the dataset
+
+On a fresh checkout obtain the permitted inputs above. Use the original
+names `cm04NOV2021bhav.csv.zip`, `cm30NOV2021bhav.csv.zip` and
+`BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip` in the inbox. The accepted
+cache takes priority when present. No SQLite database is required for
+direct inbox reads. If acquiring the action files separately, first
+[freeze the universe](#fixed-universe), then run the acquisition command
+once. The calendar, restriction evidence and portfolio terms ship with
+the code.
+
+With all inputs available, run from the repository root.
+
+```powershell
+.\.venv\Scripts\python.exe -m data.pipeline
+```
+
+The [offline workflow](pipeline.py) recomputes the November selection,
+checks the whole calendar and compares three NSE samples in both directions.
+It verifies the action inventory, then publishes the action audit, share
+adjustments, portfolio catalogue, cleaning reports and final prices in
+order. It never requests a download or changes raw inputs. The separate
+selection commands below are useful for inspecting intermediate rankings.
+
+Each versioned stage under `data/processed/` has a `current.json` pointer.
+The final [exporter](dataset.py) checks linked versions and file hashes,
+accounts for every observation and gap, and reads the entire CSV back.
+It publishes `prices.csv` and `manifest.json` together under
+`data/exports/<cleaning-version>/`, then installs the same prices at
+`data/prices.csv`. The manifest links the price and universe hashes to
+the cleaning publication. Keep the version directories. A failed later
+stage can leave newer upstream pointers. Loading refuses mixed versions.
+Rerun after fixing the cause. A conflicting local CSV requires manual
+review and archival before regeneration. Never replace the cohort.
+
+### Price contract
+
+`data/prices.csv` has one row per observed eligible EQ security-session,
+including warm-up. The header is exactly
+`date,ticker,open,high,low,close,volume`. Dates are ISO, tickers are the
+fixed keys in `data/universe.csv`, and rows sort by date then ticker.
+The four original prices are rupees per share, including official close.
+Volume counts actual shares. Decimal text round-trips the provider's
+floating-point values without rounding to paise. A ticker is a join key,
+not proof of its historical trading name.
+
+Join the universe's `cutoff_isin` to `security_id` and use the session date
+in the [cleaning tables](#cleaning-and-warm-up). The cleaned Parquet keeps
+observed symbols, ISINs, series, turnover in rupees, verified factors,
+references and full-cutoff adjusted values. BE stays there. Coverage
+includes days without prices. Price anomalies and gap explanations are
+retrospective. Do not feed full-cutoff adjustments or audit labels into
+historical decisions.
+
+### Query a session
+
+Load the [market interface](market.py) once per run. It verifies the local
+export, dependencies and coverage. Use frozen tickers as lookup keys.
+Historical bars expose the then-traded ticker and ISIN.
+
+```python
+from datetime import date
+from data.market import load
+
+market = load()
+tickers = market.universe
+day = date(2024, 10, 30)
+start = date(2024, 9, 2)
+sessions = market.sessions(start, day)
+schedule = market.schedule("RELIANCE", day)
+previous = market.status("RELIANCE", day, opening=True)
+ready = market.ready("RELIANCE", day, 20, opening=True)
+raw = market.history("RELIANCE", start, as_of=day, opening=True)
+adjusted = market.history("RELIANCE", start, as_of=day, adjusted=True, opening=True)
+events = market.events("RELIANCE", as_of=day, opening=True)
+```
+
+Session ranges include both endpoints. Queries default to a completed
+close. For an opening decision, `opening=True` moves the information
+cutoff to the preceding exchange close even after a holiday. The returned
+status describes that close. Check today's `schedule` separately. Never
+interpret a previous trading candidate as permission to execute today.
+The first session has no preceding close. Unknown tickers, non-session
+queries, unsupported lookbacks and dates outside coverage raise errors.
+
+Use `status()["observed"]` for availability. Missing sessions produce no
+bar, while broken coverage or a failed checksum stops loading. Raw history
+includes every observed series. Adjusted history rebuilds EQ windows from
+the original prices and can raise [PendingAdjustment](#simulation-inputs).
+Check readiness before consuming a window. A gap or BE session can make
+the last N returned EQ rows unsuitable for an indicator.
+
+`events` returns cumulative confirmed share changes and disclosed
+record-holder terms for that origin. Deduplicate by event ID. Consult
+[portfolio events](#portfolio-events) for separate supporting securities
+and calls. The research catalogue also contains cash and voluntary notices.
+The fixed membership is for evaluation from 19 December 2021. Earlier
+rows are warm-up only. The [publication assumption](#fixed-universe)
+still applies.
+
+### Extending coverage
+
+The project end stays 18 December 2026. To cover the remaining 34 sessions,
+archive the current inputs and local price copy. Review the replacement
+revision, recheck historical overlap and retain original acquisition
+metadata. Update `REVISION` and `COVERAGE_END` in [tejhq.py](tejhq.py),
+and `REVISION`, `END` and pinned file sizes and hashes in
+[action_sources.py](action_sources.py) together. Regenerate both manifests
+from verified inputs. Both yearly loops already cover 2026.
+
+Recheck the calendar, action overlap, late notices, open restrictions,
+identity changes and portfolio evidence. Rerun the full workflow and
+compare the prior range, new sessions and changed adjustment bases.
+Any change to the frozen selection needs investigation. The current
+reader rejects dates after the verified cutoff.
 
 ## Read local TejHQ Parquet files
 
@@ -112,11 +229,7 @@ financial values must be present and finite. Prices must be positive,
 with open and close inside the inclusive low–high range. Volume must be
 whole and nonnegative. Turnover must be nonnegative. Zero volume is allowed.
 
-The planned `prices.csv` has exactly `date,ticker,open,high,low,close,volume`.
-Use eligible EQ rows, ISO dates, decimal prices, official closes, unique
-date/ticker keys and deterministic sorting. Keep source identifiers,
-turnover, adjustment factors and exceptions separately. Preserve the raw
-values. The research series retains fractional volumes exactly.
+See the [price contract](#price-contract) for the EQ projection.
 
 ## Reproduce the selection
 
@@ -719,5 +832,6 @@ alone cannot establish closure or a publication delay.
 ## Review and attribution
 
 Codex assisted with the downloader, readers, validation, comparison,
-selection, action audit, adjustments, portfolio rules, cleaning, tests and documentation. Follow the
+selection, action audit, adjustments, portfolio rules, cleaning, export,
+market queries, tests and documentation. Follow the
 [independent review workflow](EDGE_CASES.md#reviewing-changes).

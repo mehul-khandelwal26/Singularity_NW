@@ -3,7 +3,7 @@
 This register separates current checks from planned work. The
 [findings](FINDINGS.md) explain the evidence behind the decisions.
 See the [data contracts](README.md#common-raw-observations) for the raw
-fields and planned export. Developer tests are listed under each section.
+fields and [final export](README.md#price-contract). Developer tests are listed under each section.
 Independent validation is pending.
 
 ## Report acquisition and recovery
@@ -17,11 +17,11 @@ See the [README](README.md) for commands and the cache layout.
 | D04 | A closure or special session changes the expected dates. | The provisional pilot includes Muhurat trading. The TejHQ CLI checks the bundled calendar and reports uncovered dates separately. The TejHQ CLI and downloader planning accept closed-only ranges. A 404 leaves a gap. | Reconcile later notices, unexpected closures and special weekend sessions. |
 | D06 | An incomplete transfer, HTML response, wrong date or corrupt ZIP could enter the dataset. | Check the expected member, CRC, required headers, dates throughout the report and EQ coverage. Retry transient failures within limits. Carry Retry-After across dates and suspend on ambiguous instructions. | Keep HTTP failures separate from calendar closures. The three sample ZIPs passed the provisional 1,000-symbol floor. Check it across more dates. |
 | D07 | A format change could shift fields or units. | Detect legacy and UDiFF headers, including reordered fields, BOMs and trailing columns. Hold unexpected date and schema combinations for review after row checks. Stop on the first error. | Both formats matched TejHQ turnover in rupees on the sampled dates. Recheck units during normalization. |
-| D20 | A later success could hide a historical gap. | Recheck the requested range, validate cached files and retry missing dates on import. Compare clean and recovered runs using original checksums. | Rebuild affected derived outputs and record dataset versions and parameters. |
+| D20 | A later success could hide a historical gap. | Recheck the requested range, validate cached files and retry missing dates on import. The offline rebuild reconciles dates and records the cleaning version and export hashes. | Compare recovered history against the prior snapshot after corrections. |
 | D22 | A final report may still be unpublished. | Record an evidenced delay before acceptance. Later notices raise a conflict and preserve the accepted checksum. Reject unexpected member names. | Verify finality and actual publication timing from exchange evidence. |
 | D23 | A cached file changes or becomes unreadable. | Compare SHA-256 before reuse. Isolate damaged copies, preserve the old checksum and allow recovery. Unchanged bytes flagged by newer review rules stay in place. | Check recovery against original archives. A changed checksum alone cannot establish a revision. |
 | D24 | An exchange correction could change prior results. | An explicit refresh keeps both valid versions. A pending correction stays visible when the accepted report needs review. Acceptance requires the pending checksum and evidence. | Review source notices manually. Rebuild normalized and adjusted history after confirmed changes. |
-| D26 | Concurrent writes could leave inconsistent records. | One writer holds a file lock. Each transfer has a separate temporary file. Restart isolates abandoned parts. | Test separate processes, interrupted writers and publication of the final dataset. |
+| D26 | Concurrent writes could leave inconsistent records. | File locks serialize rebuilds and final publication. Each transfer has a separate temporary file. Restart isolates abandoned parts. | Stress-test separate processes and interrupted writers. |
 
 Tests cover [calendar rules](tests/test_calendar.py), [source routing](tests/test_sources.py),
 [HTTP requests](tests/test_downloader.py), [archive checks](tests/test_validator.py),
@@ -102,7 +102,12 @@ Portfolio accounting remains open.
 | --- | --- | --- |
 | D17 | Using later information can introduce survivorship or look-ahead bias. | The [as-of interface](README.md#simulation-inputs) blocks lookbacks crossing unconfirmed share changes. [Adjustment tests](tests/test_adjustments.py) vary next-session evidence and announcement dates. Notice publication times and availability of the November snapshot before evaluation remain unverified. [Universe tests](tests/test_universe.py) check the snapshot warning. Never replace a member based on later performance or disappearance. |
 | D19 | A second source may disagree with NSE. | [The comparison](README.md#read-an-nse-zip-and-compare-sources) checks both directions, separates identity conflicts and reports exact differences in six raw EQ fields. See the [three original reports](FINDINGS.md#comparing-the-two-formats). Broader sampling and independent review remain open. |
-| D25 | An interrupted build could leave inconsistent prices and metadata. | CSV reports use a temporary file and atomic replacement. A lock protects the fixed universe, and conflicting reruns fail. Publishing prices and metadata together remains planned. |
+| D25 | An interrupted build could leave inconsistent prices and metadata. | Publish the verified prices and manifest in one directory rename. Install the local CSV only from a complete snapshot. Reject conflicts and mismatched versions on load. Rerun to recover a missing copy. |
+
+[Dataset tests](tests/test_dataset.py) cover D01–D03, D05, D08–D10,
+D12, D16–D18, D20, D21 and D25. Opening queries use the previous
+session's close. The engine must still check today's schedule and decide
+how to handle positions, trade execution and unavailable valuations.
 
 [Selection tests](tests/test_selection.py) cover D03, D08 and D17.
 The provisional preview checks the snapshot date, identity status and EQ

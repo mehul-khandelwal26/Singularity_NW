@@ -23,7 +23,7 @@ no permission to redistribute the underlying records.
 
 - Keep original ZIPs, Parquet files and the cache under `data/raw/`.
   Keep generated tables and exports under `data/processed/` or
-  `data/exports/`. Keep the fixed `data/universe.csv` and planned
+  `data/exports/`. Keep the fixed `data/universe.csv` and generated
   `data/prices.csv` local too.
 - For each input, record the provider, URL, retrieval date, available
   dates, provider revision when available and SHA-256 checksum. Keep

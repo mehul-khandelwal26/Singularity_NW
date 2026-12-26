@@ -16,8 +16,14 @@ Midcap 150 and Smallcap 250 contributes 20 stocks.
   We can [adjust prices and volume](data/README.md#share-adjustments) for verified splits and bonuses through a chosen date.
 - We can calculate [portfolio entitlements](data/README.md#portfolio-events)
   for hypothetical holdings and check prices for securities received outside
-  the original universe. Position accounting, valuation, the final price
-  export and the backtester remain open.
+  the original universe.
+- The [offline rebuild](data/README.md#rebuild-the-dataset) checks historical
+  coverage, explains gaps and publishes local EQ prices. The
+  [market interface](data/README.md#query-a-session) supplies raw rows,
+  dated adjustments, trading restrictions and indicator readiness.
+
+Position accounting, valuation, trading decisions, execution and the
+backtester remain future work. The price export contains no simulated trades.
 
 The target period is 19 December 2020 through 18 December 2026. The first
 year provides indicator history before evaluation starts on

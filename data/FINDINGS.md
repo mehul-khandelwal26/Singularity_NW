@@ -3,7 +3,7 @@
 The [pipeline guide](README.md) explains how to reproduce these checks.
 The [edge cases](EDGE_CASES.md) describe what the code catches and where
 we still need evidence. These are developer observations through the
-corporate action inventory (Stage 6A). Independent review belongs in
+final price export. Independent review belongs in
 [VALIDATION.md](../VALIDATION.md).
 
 ## Getting the price history
@@ -535,6 +535,28 @@ fell about 32.61% on 23 January 2024. ADANIPORTS, BHEL and SAIL all
 crossed the threshold on 4 June 2024. These are review candidates.
 The raw records passed the price and volume checks and remain intact.
 
+## What the price file leaves out
+
+The [seven-column export](README.md#price-contract) contains 83,608
+original EQ rows from 21 December 2020 through 30 October 2026.
+Rejoining by the frozen key and session reproduced every raw OHLC
+value and volume. The 263 BE rows and 3,309 gaps explain the entire
+difference from the exchange grid. Treating the CSV alone as a continuous
+history would skip both kinds of interruption.
+
+We checked the distinction between execution units and research units
+with two earlier closes. IRCTC's 27 October 2021 close was ₹4,130.15.
+The five-for-one split gave ₹826.03 on the confirmed basis. Reliance's
+25 October 2024 close was ₹2,655.70, or ₹1,327.85 after its bonus.
+At the opening of each confirmation session the previous close was
+still insufficient to rebase a crossing window. Using the final research
+table there would have supplied later information.
+
+The export keeps the original closes in both examples. The research
+table has 7,079 adjusted and 76,529 unchanged EQ observations. Neither
+file establishes a fill, the value of a distribution or the availability
+of a price after a line stops trading.
+
 ## What remains
 
 - **Portfolio treatment.** Decide how to value distributions, subscriptions,
@@ -543,4 +565,4 @@ The raw records passed the price and volume checks and remain intact.
   current price cutoff. Reconcile them as part of extending prices to 18 December 2026.
 - **Backtest inputs.** Resolve outstanding coverage and valuation questions,
   define execution restrictions and check each indicator's actual needs.
-  The final price export and end-to-end simulation checks remain open.
+  End-to-end simulation checks belong to the future engine.
