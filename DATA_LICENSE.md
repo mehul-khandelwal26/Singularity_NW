@@ -7,7 +7,7 @@ must obtain their own copies under the applicable terms.
 
 | Source | What we use | Terms and attribution |
 | --- | --- | --- |
-| [National Stock Exchange of India (NSE)](https://www.nseindia.com/all-reports) | Original cash-market Bhavcopies and the corporate action CSV for comparison and permitted gap checks | [Website terms](https://www.nseindia.in/static/nse-terms-of-use) and [data policy](https://www.nseindia.in/static/market-data/nse-data-policy) |
+| [National Stock Exchange of India (NSE)](https://www.nseindia.com/all-reports) | Original cash-market Bhavcopies supply prices for the final 34 sessions (2 November to 18 December 2026) and support comparisons and permitted gap checks. The corporate action CSV corroborates overlapping notices and supplies the final nine notices. | [Website terms](https://www.nseindia.in/static/nse-terms-of-use) and [data policy](https://www.nseindia.in/static/market-data/nse-data-policy) |
 | [TejHQ Indian Markets](https://huggingface.co/datasets/tejhq/indian-markets/tree/main/nse) | Unadjusted NSE prices, NSE action records and symbol history | [Dataset description and licence notes](https://huggingface.co/datasets/tejhq/indian-markets/blob/main/README.md) |
 
 The [index reports and split evidence](data/FINDINGS.md#split-evidence)

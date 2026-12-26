@@ -303,8 +303,8 @@ Nineteen events used a later spelling of the same security. For example,
 the 14 October 2025 TMPV event belongs to the TATAMOTORS line. The symbol
 changed on 24 October. A demerger still needs separate accounting.
 SPICEJET's 3 January 2024 meeting remains unassigned because its last
-available observation was 28 April 2023. Across the whole period 83,871
-security-sessions had a confirmed line and 3,309 lacked observations.
+available observation was 28 April 2023. Through 30 October 2026, the audit
+confirmed 83,871 security-sessions and found 3,309 gaps.
 The gaps include early listing histories, discontinued lines and gaps in
 EMBDL during April and May 2026. A missing row alone gives no cause.
 
@@ -314,8 +314,9 @@ for SWSOLAR. Neither feed establishes a later event under the names checked.
 TV18BRDCST traded through 15 October 2024. [NSE suspended trading](https://nsearchives.nseindia.com/content/circulars/CML64466.pdf)
 for amalgamation the next day despite the absence of an action candidate.
 
-The 512 subjects produced 590 components. Seventy-three meetings appeared
-inside dividend descriptions and five rows carried a second dividend.
+The 512 TejHQ subjects through 30 October 2026 produced 590 components.
+Seventy-three meetings appeared inside dividend descriptions and five
+rows carried a second dividend.
 The 448 dividend components comprise 247 unspecified cash payments, 194
 interim and seven special dividends. Comparing the sum as decimal text
 avoided false mismatches from binary floats. The [Vedanta declaration](https://www.vedantalimited.com/public/uploads/7186/Intimation-Declaration-of-3rd-interim-dividend.pdf)
@@ -565,18 +566,34 @@ MINDTREE, TATACOFFEE, TV18BRDCST and SPICEJET remained absent.
 We kept their 136 gaps in the coverage grid. No replacement or
 forward-fill was needed.
 
-The 1,487 sessions contain 85,512 EQ observations, 263 BE observations
-and 3,445 explained gaps. All 1,904 added rows matched the original
-archives on symbol, ISIN, OHLC, volume and rupee turnover. The October
+Across all 1,487 sessions through 18 December 2026, we confirmed 85,775
+observations (85,512 EQ and 263 BE) and explained all 3,445 gaps.
+All 1,904 added rows matched the original archives on symbol, ISIN,
+OHLC, volume and rupee turnover. The October
 CSV is an exact prefix of the December export. The earlier readiness
 flags also stayed identical. At the final close 56 securities had 100
 consecutive usable observations and 54 had 252.
 
-The nine NSE-only notices above cover eight dividends and a ZEEL
-buyback. None changes share units. The final research table tags earlier
-ZEEL rows with the 25 November buyback. The NSE export provides no
+Eight dividends and one ZEEL buyback from the NSE export brought the
+audit from 590 to 599 components. None of the nine notices changes
+share units. The final research table tags earlier ZEEL rows with the
+25 November buyback. The NSE export provides no
 announcement timestamp. Under the ex-date convention the tag first
 appears in simulation history at that close and is absent at the open.
+
+### Keeping checksums tied to the inputs
+
+In a [simulated cache revision](tests/test_hybrid.py), the audit could
+read one ZIP and report the checksum of its replacement. The audit now
+keeps the paths and hashes it used and checks them against the accepted
+versions before returning. The rebuild holds the cache writer lock
+through publication.
+
+A [CSV replacement test](tests/test_actions.py) exposed a similar problem.
+Reopening the export after checking its hash could drop a notice while
+the report still showed the original checksum. The audit now verifies
+and parses one copy in memory. Replaying the swap kept the ZEEL buyback.
+A subsequent run rejects a replacement that differs from the pinned file.
 
 ## What remains
 

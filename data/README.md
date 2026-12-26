@@ -186,10 +186,10 @@ The rebuild holds the NSE cache writer lock through publication. Finish
 imports before starting it. The action audit checks that the accepted
 ZIPs still match the versions it read and records their checksums by
 session. It verifies and parses the same bytes of the pinned NSE action
-CSV for the remaining notices. Its rows have
-no ISIN, so the audit records the trading ISIN from the ex-date archive
-separately. Only verified dividends and buybacks are supported in this
-extension. Changed exports or other event types need review.
+CSV for the remaining notices. The CSV omits ISINs, so the audit records
+the trading ISIN from the ex-date archive separately. This extension
+supports verified dividends and buybacks. Changed exports or other
+event types need review.
 
 If migrating these sessions to a newer TejHQ revision,
 archive the current inputs and local price copy. Review the replacement
@@ -202,8 +202,9 @@ from verified inputs. Both yearly loops already cover 2026.
 Recheck the calendar, action overlap, late notices, open restrictions,
 identity changes and portfolio evidence. Rerun the full workflow and
 compare the prior range, new sessions and changed adjustment bases.
-Any change to the frozen selection needs investigation. The TejHQ-only
-reader rejects dates after its verified cutoff.
+Any change to the frozen selection needs investigation. The TejHQ CLI
+reports sessions beyond provider coverage and can still exit successfully.
+Use the hybrid reader to check the full period.
 
 ## Read local TejHQ Parquet files
 
@@ -416,8 +417,10 @@ With the Stage 6A inventory in place, run from the repository root.
 ```
 
 This offline command needs the frozen universe, calendar, seven unadjusted
-price files, both TejHQ manifests, action and symbol files, NSE action CSV
-and the three original sample ZIPs used by [the comparison](#read-an-nse-zip-and-compare-sources).
+price files, both TejHQ manifests, action and symbol files and the pinned
+NSE action CSV. In addition to the three [comparison ZIPs](#read-an-nse-zip-and-compare-sources),
+[import all 34 NSE ZIPs](#rebuild-the-dataset) for 2 November through
+18 December 2026 into the accepted cache before running the audit.
 It verifies the pinned files and checks the inventory against the raw actions.
 The NSE export corroborates overlapping events by symbol, date and purpose
 including multiplicity. Missing counterparts stop publication. Differing
@@ -438,10 +441,15 @@ a lock after closing and checking the files. Old snapshots remain readable.
 | `corporate_actions_summary.json` | Input identifiers, coverage and separate counts for candidates, components and trading days by security. |
 
 The frozen ISIN is an internal key. The [history module](security_history.py)
-requires the expected dated symbol and ISIN, one unambiguous price row
-and a matching symbol-history interval. It checks both sides of ticker
-and identifier reuse. A gap stays empty. [Ownership checks](action_verification.py)
-use that line, historical identifiers and issuer evidence. Later spellings
+checks for ticker and identifier reuse. Each confirmed session needs
+one unambiguous trading row with the expected dated symbol and ISIN.
+Through 30 October 2026, exactly one TejHQ symbol-history interval must
+also match. For later sessions the original NSE Bhavcopy supplies the
+trading identity. A missing provider interval is allowed, but conflicting
+or overlapping intervals still require review. A gap stays empty.
+
+[Ownership checks](action_verification.py) use the trading line,
+historical identifiers and issuer evidence. Later spellings
 are retrospective labels. Do not expose the frozen list before evaluation,
 use these reports as announcement signals or trade on later confirmations.
 The phase column splits warm-up at the start and end of selection.
