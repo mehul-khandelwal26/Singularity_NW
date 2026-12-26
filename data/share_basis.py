@@ -111,6 +111,13 @@ class ShareBasis:
             products.append(products[-1] * factor)
             self._references[key].append(event["source_id"])
 
+    def confirmed(self, security_id, ex_date, *, as_of):
+        """Use the same disclosure gate for event queries and price changes."""
+        if security_id not in self._rows or as_of > self.cutoff:
+            raise ValueError("Unknown security or unsupported adjustment basis")
+        available = self._decisions[security_id].get(ex_date)
+        return available is not None and available <= as_of
+
     def factor(self, security_id, day, *, as_of):
         if not day <= as_of <= self.cutoff or security_id not in self._rows:
             raise ValueError("Unknown security or unsupported adjustment basis")

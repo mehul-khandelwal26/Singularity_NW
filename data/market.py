@@ -1,0 +1,129 @@
+"""Session queries over one verified offline publication."""
+from bisect import bisect_left
+from datetime import date
+
+from . import actions, adjustments, dataset, portfolio_events, tejhq, universe
+from .bhavcopy.calendar import FIRST
+from .share_basis import ShareBasis
+
+
+class Market:
+    """Frozen tickers are lookup keys. Only dated bars identify the trading line."""
+
+    def __init__(self, members, days, bars, grid, events, schemes):
+        self._keys = {ticker: key for key, ticker in members.items()}
+        self._days = tuple(days)
+        self._grid = grid
+        self._raw = {}
+        for bar in bars:
+            # Whitelist original fields. Never expose final factors, aliases,
+            # retrospective reviews or future action references in a signal.
+            row = {name: bar[name] for name in tejhq.COLUMNS}
+            row["security_id"] = bar["security_id"]
+            self._raw[row["security_id"], row["date"]] = row
+        # An economic warning can itself disclose the type of a later notice.
+        # Delay that warning without moving the actual share-unit boundary.
+        warnings = []
+        for event in events:
+            known = max(event["ex_date"], event.get("announcement") or "")
+            warnings.append(dict(event, ex_date=known))
+        flags = adjustments.economic_flags(warnings, schemes, self._keys)
+        self._book = ShareBasis(self._raw.values(), events, days[-1], flags, members)
+        self._changes = [event for event in events if event["eligible"] == "True"]
+
+    @property
+    def universe(self):
+        return tuple(self._keys)
+
+    def sessions(self, start, end):
+        if type(start) is not date or type(end) is not date or not FIRST <= start <= end <= self._days[-1]:
+            raise ValueError(f"Expected dates within {FIRST} to {self._days[-1]}")
+        return tuple(day for day in self._days if start <= day <= end)
+
+    def _session(self, ticker, day):
+        if ticker not in self._keys:
+            raise ValueError(f"Unknown frozen ticker {ticker}")
+        if type(day) is not date or not FIRST <= day <= self._days[-1]:
+            raise ValueError("Outside provider coverage")
+        key = self._keys[ticker]
+        if (key, day) not in self._grid:
+            raise ValueError(f"No exchange session on {day}")
+        return key
+
+    def _close(self, ticker, day, opening):
+        key = self._session(ticker, day)
+        if type(opening) is not bool:
+            raise ValueError("Expected a boolean opening flag")
+        if opening:
+            index = bisect_left(self._days, day)
+            if index == 0:
+                raise ValueError("No preceding close in coverage")
+            day = self._days[index - 1]
+        return key, day
+
+    def schedule(self, ticker, day):
+        """Current session's schedule only. No same-day market information."""
+        key = self._session(ticker, day)
+        row = self._grid[key, day]
+        return dict(schedule_permitted=row["schedule_permitted"], restriction=row["restriction"])
+
+    def status(self, ticker, day, *, opening=False):
+        key, close = self._close(ticker, day, opening)
+        row = self._grid[key, close]
+        return {name: value for name, value in row.items() if name != "security_id"}
+
+    def ready(self, ticker, day, lookback, *, opening=False):
+        status = self.status(ticker, day, opening=opening)
+        field = f"ready_{lookback}"
+        if type(lookback) is not int or field not in status:
+            raise ValueError("Lookback was not published")
+        return status[field]
+
+    def history(self, ticker, start, *, as_of, adjusted=False, opening=False):
+        """Actual rows only. Raw includes BE, as-of adjusted history is EQ only."""
+        key, close = self._close(ticker, as_of, opening)
+        days = self.sessions(start, close)
+        if type(adjusted) is not bool:
+            raise ValueError("Expected a boolean adjusted flag")
+        if adjusted:
+            return self._book.history(key, start=start, as_of=close)
+        result = []
+        for day in days:
+            row = self._raw.get((key, day))
+            if row:
+                original = row.copy()
+                del original["security_id"]
+                original["ticker"] = original.pop("symbol")
+                result.append(original)
+        return result
+
+    def events(self, ticker, *, as_of, opening=False):
+        """Cumulative disclosed portfolio terms and confirmed share changes."""
+        key, close = self._close(ticker, as_of, opening)
+        result = []
+        for item in portfolio_events.events_as_of(close):
+            if item["origin"] == key:
+                result.append(item)
+        for event in self._changes:
+            if event["security_id"] != key:
+                continue
+            ex = date.fromisoformat(event["ex_date"])
+            if self._book.confirmed(key, ex, as_of=close):
+                result.append(dict(event_id=event["source_id"], category=event["category"],
+                                   ex_date=event["ex_date"], factor=event["factor"]))
+        return result
+
+
+def load():
+    folder, pointer, summary, audit = dataset.sources()
+    snapshot = dataset.EXPORTS / folder.name
+    manifest = dataset.read_json(snapshot / "manifest.json")
+    if (manifest["cleaning"] != pointer or manifest["universe_sha256"] != dataset.digest(universe.OUTPUT)
+            or manifest["prices_sha256"] != dataset.digest(dataset.OUTPUT)
+            or manifest["prices_sha256"] != dataset.digest(snapshot / "prices.csv")
+            or manifest["rows"] != summary["series"]["EQ"] or manifest["basis"] != "raw EQ"):
+        raise ValueError("Stale or corrupt final dataset")
+    members, days, bars, grid = dataset.read_tables(folder, summary)
+    events = actions.read(audit / "corporate_actions_normalized.csv")
+    schemes = actions.read(audit / "scheme_relationships.csv")
+    return Market(members, days, bars, grid, events, schemes)
