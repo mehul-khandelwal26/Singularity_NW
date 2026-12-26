@@ -17,6 +17,8 @@ cmake-build-*/
 
 # Raw data
 data/raw/
+data/prices.csv
+data/universe.csv
 
 # Environment variables and secrets
 .env
@@ -36,3 +38,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Local market data and generated tables
+/data/processed/
+/data/exports/
+/data/**/*.parquet
+/data/**/*.zip
+/data/**/*.sqlite3*
