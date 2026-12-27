@@ -9,15 +9,15 @@ unresolved issues.
 
 ## PR #1 · Historical NSE equity pipeline · 27 December 2026
 
-**Review result — changes needed for a reproducible rebuild.** All numerical
-targets were reproduced. The current NSE corporate action download differs
-from the pinned snapshot, so both unmodified rebuilds stopped before export.
+**Passed.** All 556 tests passed after the CSV checksum fix. Two runs on the
+updated branch and a separate clean rebuild produced identical stock lists,
+prices and gap reports. [PR #1](https://github.com/mehul-khandelwal26/Singularity_NW/pull/1)
+was approved and merged into `main` in `deef843`.
 
 - Developer — Mehul Khandelwal
-- Reviewer account — arushag212-sketch. Codex executed the checks and prepared
-  this record. Human sign-off is pending.
-- Tested code — `add146de53b88d16af87a2c1205cd974711a76ea`. The final retest
-  used the same code with validation notes only.
+- Reviewer — Arush Agrawal (`arushag212-sketch`), with Codex assistance
+- Initial review — `add146de53b88d16af87a2c1205cd974711a76ea`
+- Final retest — `aacfc1098831679cd0e8d6cfe184db9411538dd4`
 - Environment — Windows 11 build 26300, Python 3.13.5, fresh `.venv`,
   requests 2.34.2, filelock 3.32.7, pyarrow 27.0.0, tzdata 2026.6,
   pytest 9.2.0 and pdfplumber 0.11.11.
@@ -26,21 +26,22 @@ from the pinned snapshot, so both unmodified rebuilds stopped before export.
 
 | Check | Expected | Observed |
 | --- | ---: | ---: |
-| Offline tests | 555 | 555 passed |
+| Offline tests | 556 | 556 passed |
 | Unique stocks | 60 | 60 with distinct cutoff ISINs |
 | Stocks per index | 20 | 20 each |
 | Trading sessions | 1,487 | 1,476 regular and 11 special |
 | Raw EQ prices | 85,512 | 85,512 |
 | Explained gaps | 3,445 | 3,445 |
 | Unexplained gaps | 0 | 0 |
-| Complete rebuild on unchanged branch | 2 successes | 2 stops at CSV checksum |
-| Isolated rebuild with current CSV checksum | 2 consistent exports | 2 identical exports |
+| Repeat runs on the fixed branch | 2 successful runs | 2 identical exports |
+| Clean rebuild | Match both runs | Matched all three output files byte for byte |
 
 ### Reproduction and source checks
 
 1. Installed with `python -m pip install -r data/requirements.txt`.
    `python -m pip check` found no broken requirements.
-   `python -m pytest -q data/tests` passed in 37.95 seconds on retest.
+   `python -m pytest -q data/tests` passed all 555 original tests and the
+   new checksum regression test in 38.60 seconds.
 2. Obtained the missing local inputs following [the data guide](data/README.md).
    Verified all 15 TejHQ files at revision
    `376e581bdbc05aa7705e3724d6f83d112f3adce3` and all three November 2021
@@ -51,31 +52,31 @@ from the pinned snapshot, so both unmodified rebuilds stopped before export.
    `python -m data.download --import-dir data/raw/inbox --calendar data/nse_calendar.csv --start 2026-11-02 --end 2026-12-18`.
    The 4 and 30 November 2021 and 8 July 2024 comparison archives matched
    TejHQ on all 5,252 EQ rows and 31,512 numeric values with no identity conflicts.
-4. Ran `python -m data.pipeline` twice on the unchanged branch after obtaining
-   all inputs. Both runs verified 1,487 sessions and the three comparisons,
-   then rejected the CSV in `data.actions.references`. Earlier attempts before
-   acquisition stopped at the constituent ZIP and later the 34 missing sessions.
+4. Ran `python -m data.pipeline` twice at `aacfc10` and once in a clean copy
+   with only the source files and raw inputs. All runs completed without
+   local code changes. Verified that the market interface loaded all 60 stocks
+   and returned the previous session's close for an opening query.
 
-### Corporate action discrepancy and isolated retest
+### Resolved corporate action CSV mismatch
 
-The 15 December 2023 to 19 December 2026 NSE Equity CSV had 6,737 data rows.
-The site and original findings reported 6,736. Removing one line at a time
-in memory never reproduced the original digest. The exact differences remain
-unknown. No raw records were edited.
+Both initial rebuilds stopped because the NSE Equity CSV for 15 December 2023
+through 19 December 2026 differed from the original 6,736-row export.
+Mehul [compared both exports](data/FINDINGS.md#revised-nse-corporate-action-export)
+and found one additional COASTCORP notice and four BOSCHLTD face-value
+corrections. Neither symbol was among the 60 stocks or their six aliases.
+The fix pins the reviewed 6,737-row export and retains the checksum check.
 
 | CSV | SHA-256 |
 | --- | --- |
-| Project pin | `0a6df44a133c92c09b3dd51623ffd130b7d7b232b5b2bd49ae92c5449fc95194` |
-| Current download | `e0dfc7f9002beae7c93404db6baf357832ffae07d7d6e9a2b27a724e43c38c57` |
+| Original export | `0a6df44a133c92c09b3dd51623ffd130b7d7b232b5b2bd49ae92c5449fc95194` |
+| Revised export verified at `aacfc10` | `e0dfc7f9002beae7c93404db6baf357832ffae07d7d6e9a2b27a724e43c38c57` |
 
 All 248 overlapping events matched on ticker, ex-date, purpose, multiplicity
 and record date. The nine later events covered the expected eight dividends
 and ZEEL buyback. The audit produced 599 components. BHARTIARTL rights
 exercise and call cash flows remain flagged for portfolio review.
 
-In an isolated copy only, changed `NSE_SHA256` to the current download's
-digest and ran `python -m data.pipeline` twice. Both runs completed with
-byte-identical outputs. The tracked code and source pins remain unchanged.
+### Verified output checksums
 
 | Output | SHA-256 |
 | --- | --- |
@@ -101,10 +102,3 @@ byte-identical outputs. The tracked code and source pins remain unchanged.
   readiness resets on absent or BE rows. The November 2021 reports' public
   availability by 19 December 2021 remains unverified, leaving a possible
   look-ahead risk.
-
-### Before approval
-
-Provide a permitted way to reproduce the pinned export or review the revised
-NSE snapshot and update its pin and provenance in a separate code change.
-Repeat both rebuilds on the final unmodified branch and review the publication
-date assumption before signing off.
