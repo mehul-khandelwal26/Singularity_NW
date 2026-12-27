@@ -239,11 +239,36 @@ The inventory contains 512 rows, including 483 exact ticker matches and 29 possi
 Provider labels include 443 dividends, 50 meetings, six buybacks, five splits,
 four bonuses, three demergers and one rights issue. These are candidates.
 
-The 6,736-row NSE export contained 257 rows for the names checked.
+The original 6,736-row NSE export contained 257 rows for the names checked.
 Nine fell after the provider cutoff, one each for MAZDOCK, INFY, SUNTV,
 NAUKRI, NATIONALUM, METROPOLIS, AUROPHARMA, NLCINDIA and ZEEL.
 With network calls blocked, both download-enabled and offline reruns
 preserved the eight files and manifest and produced identical inventories.
+
+### Revised NSE corporate action export
+
+On 27 December 2026 the NSE page displayed 6,736 records for 15 December
+2023 through 19 December 2026. The downloaded CSV contained 6,737 data
+rows excluding the header. Its SHA-256 matched the reviewer's download.
+We compared all nine fields and counted duplicates independently of row
+order. Neither file contained an exact duplicate.
+
+| Export | SHA-256 |
+| --- | --- |
+| Original, 6,736 rows | `0a6df44a133c92c09b3dd51623ffd130b7d7b232b5b2bd49ae92c5449fc95194` |
+| Revised, 6,737 rows | `e0dfc7f9002beae7c93404db6baf357832ffae07d7d6e9a2b27a724e43c38c57` |
+
+The revision added a COASTCORP meeting and dividend notice dated
+20 September 2024. Four BOSCHLTD records changed only in the face value
+field, from INR 10 to INR 2. Their ex-dates were 23 February and 19 July
+2024, 29 July 2025 and 4 August 2026. No other record values changed.
+
+Neither symbol belongs to the 60 frozen securities or their six aliases.
+All 248 overlap records and nine later notices matched across exports.
+Reordering and the additional row changed 236 of their source row numbers.
+The audit retains the new references. All 599 components agree after
+accounting for row order and NSE references. The rebuild requires the
+revised checksum and stops on any further change.
 
 ### Why 147 and 165 are different
 

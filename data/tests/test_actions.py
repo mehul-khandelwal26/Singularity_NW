@@ -86,6 +86,30 @@ def test_dates_and_source_conflicts():
     assert not evaluate(symbol="FAKE")["eligible"]
 
 
+def test_revised_export_requires_review_even_when_selected_events_match(tmp_path, monkeypatch):
+    path = tmp_path / "nse.csv"
+    monkeypatch.setattr(actions, "NSE", path)
+    header = b"SYMBOL,SERIES,EX-DATE,PURPOSE,RECORD DATE,FACE VALUE\n"
+    selected = b"ABC,EQ,02-Nov-2026,Dividend,02-Nov-2026,5\n"
+    other = b"OTHER,EQ,02-Nov-2026,Dividend,02-Nov-2026,10\n"
+    original = header + selected + other
+    monkeypatch.setattr(actions, "NSE_SHA256", hashlib.sha256(original).hexdigest())
+    path.write_bytes(original)
+    _, before, _ = actions.references({"ABC"})
+
+    revised = header + other.replace(b",10\n", b",2\n") + selected
+    path.write_bytes(revised)
+    with pytest.raises(ValueError, match="changed NSE action export"):
+        actions.references({"ABC"})
+
+    expected = hashlib.sha256(revised).hexdigest()
+    monkeypatch.setattr(actions, "NSE_SHA256", expected)
+    _, after, digest = actions.references({"ABC"})
+    assert digest == expected
+    assert before[0]["source_id"] == "NSE#2"
+    assert after == [dict(before[0], source_id="NSE#3")]
+
+
 def test_reference_is_evidence_not_a_second_event(tmp_path, monkeypatch):
     path = tmp_path / "nse.csv"
     path.write_text("SYMBOL,SERIES,EX-DATE,PURPOSE,RECORD DATE\n"

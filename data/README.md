@@ -376,8 +376,34 @@ publication by then. This creates possible look-ahead bias. The rows retain
 
 ## Corporate action inventory
 
-Start with the frozen local universe. Copy the NSE corporate action export
-into `data/raw/` and run from the repository root.
+Start with the frozen local universe. The full rebuild uses the NSE
+Equities corporate action CSV for 15 December 2023 through 19 December
+2026. The [reviewed export](FINDINGS.md#revised-nse-corporate-action-export)
+downloaded on 27 December 2026 contains 6,737 data rows. The pipeline
+still ends on 18 December 2026.
+
+Use an authorised archived copy or download the CSV from the NSE
+Corporate Actions page with Equities and the dates above selected.
+Save the original bytes under the filename below. The website counter
+and filename alone cannot identify a particular revision.
+
+Before rebuilding, check the file from the repository root.
+
+```powershell
+$csv = "data/raw/CF-CA-equities-15-12-2023-to-19-12-2026.csv"
+Get-FileHash -Algorithm SHA256 -LiteralPath $csv
+Select-String -Path data/actions.py -Pattern '^NSE_SHA256 ='
+```
+
+If the hashes differ, keep both copies separate. Compare every field
+and duplicate count, then check affected symbols and historical aliases
+against the frozen universe. The inventory below checks only the overlap
+with TejHQ. Review later notices separately before updating the pin.
+Compare the universe, prices and missing observations across two clean
+rebuilds and against the previous export.
+
+With the CSV under `data/raw/`, run the following to acquire the TejHQ
+action files.
 
 ```powershell
 .\.venv\Scripts\python.exe -m data.action_sources --download --nse-csv data/raw/CF-CA-equities-15-12-2023-to-19-12-2026.csv

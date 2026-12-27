@@ -22,7 +22,7 @@ from .compare import read_nse, RAW
 DATA = Path(__file__).parent
 NSE = RAW / "CF-CA-equities-15-12-2023-to-19-12-2026.csv"
 OUTPUT = DATA / "processed" / "actions"
-NSE_SHA256 = "0a6df44a133c92c09b3dd51623ffd130b7d7b232b5b2bd49ae92c5449fc95194"
+NSE_SHA256 = "e0dfc7f9002beae7c93404db6baf357832ffae07d7d6e9a2b27a724e43c38c57"
 
 # These schemes affect positions even when the action feed has no merger row.
 # Evidence and record dates are separate from observed trading boundaries.

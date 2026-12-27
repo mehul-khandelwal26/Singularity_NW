@@ -38,6 +38,8 @@ duplicate non-EQ rows, replacement of accepted ZIP bytes and concurrent
 revisions. The rebuild excludes cache writers until publication finishes.
 [Action tests](tests/test_actions.py) replace the CSV after the initial
 read to check that a later version cannot change the verified notices.
+They also cover D24 for the [revised NSE CSV](FINDINGS.md#revised-nse-corporate-action-export).
+Even changes outside the selected securities require a reviewed checksum.
 The extension requires the reviewed symbol and ISIN on each archive date. An unverified identity or unsupported corporate action
 requires investigation before publication.
 
