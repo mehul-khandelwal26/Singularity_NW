@@ -1,0 +1,6 @@
+requests>=2.32,<3
+filelock>=3.13,<4
+pyarrow>=27,<28
+tzdata; sys_platform == "win32"
+pytest>=8,<10
+pdfplumber==0.11.11
