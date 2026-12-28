@@ -154,6 +154,14 @@ class ShareBasis:
                     confirmed = None
                 yield ex, confirmed
 
+    def changes_as_of(self, security_id, *, as_of):
+        """Disclosed ex-dates only. Withhold the multiplier until confirmation."""
+        if as_of > self.cutoff or security_id not in self._rows:
+            raise ValueError("Unknown security or unsupported adjustment basis")
+        return {ex: self._multipliers[security_id][ex]
+                if known is not None and known <= as_of else None
+                for ex, known in self._known_changes(security_id, as_of)}
+
     def factor(self, security_id, day, *, as_of):
         if not day <= as_of <= self.cutoff or security_id not in self._rows:
             raise ValueError("Unknown security or unsupported adjustment basis")

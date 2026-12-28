@@ -61,14 +61,18 @@ positions are valued at that close without an automatic sale.
 
 ### Late share changes
 
-The callback sees only the information available at each close. After the
-last decision, the engine checks adjusted history through the last simulated
-close for every stock held overnight, including positions that appeared
-closed. If a split was confirmed late, it rebuilds the reported positions
-and returns from actual fills with the corrected units effective on the
-ex-date. Cash, fees, order quantities and earlier callbacks stay unchanged.
-The corrected ledger can contain residual shares even after a target of zero.
-An unconfirmed adjustment crossing the audited history stops reconciliation.
+At each close, `Market.share_changes` reports disclosed ex-dates and
+withholds the multiplier until confirmation. The engine checks the holding
+immediately before each ex-date, even if a later sale appeared to close it.
+An exit before the ex-date leaves no entitlement. A sale at the ex-date
+open can leave residual shares.
+
+On confirmation, the engine replays recorded fills with the change effective
+on its ex-date. The strategy sees the corrected holding at that close and
+can trade it at the next open. Earlier decisions, including that morning's
+fills, remain fixed. The returned report restates historical balances.
+Pending changes that affect a holding prevent a final valuation. Pending
+changes during a period with no exposure do not block the report.
 
 ## Reading the report
 
@@ -102,7 +106,11 @@ to keep a second copy. The verifier replays equal-size intraday orders in
 alphabetical order using exported signals, raw EQ prices, dated schedules
 and session status. It checks every rejection against opening buying power
 after previous reservations, slippage, fees and the round-trip volume limit.
-Unit tests check the signal calculations separately.
+It checks each session against the trading calendar, including idle sessions,
+and recomputes daily profit, returns, drawdown and summary statistics.
+For the overnight basket it derives units and dividend income from the source
+catalogue, checks the event journal, and reconciles prices and claim amounts
+against the local inputs. Unit tests check signal calculations separately.
 
 ### Decisions and execution
 
@@ -138,8 +146,12 @@ a blocked schedule or zero current volume can leave a blank target.
 
 The hold reports buy five shares per name at the first open and make no
 further trades. Splits and bonuses change units while preserving total
-cost. Dividends accrue gross on the ex-date and remain outside cash because
-payment dates are unverified. The audit ignores voluntary buybacks and
+cost. Normalized dividend amounts are per share held before the ex-date.
+The basket accrues them before any same-day change in units, regardless of
+input order. Raw notices with overlapping cash and share changes require
+review of the dividend basis. Multiple same-day changes to one holding
+also require review. Gross accruals stay outside cash because payment
+dates are unverified. The audit ignores voluntary buybacks and
 assumes no rights subscription. No frozen rights offer occurs in evaluation.
 Taxes and settlement costs are excluded.
 

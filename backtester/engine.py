@@ -1,4 +1,5 @@
 """Daily close decisions, next-session open execution and close valuation."""
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
@@ -8,6 +9,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from data.cleaning import EVALUATION
+from data.share_basis import PendingAdjustment
 from .portfolio import Portfolio, Position, amount
 
 
@@ -69,29 +71,54 @@ def _snapshot(account, day, closes, previous, peak):
                     equity / previous - 1, (peak - equity) / peak)
 
 
-def _reconcile(market, days, trades, initial, fee_rate):
-    """Restate economic positions only after all decisions and fills are frozen."""
-    first_held = {}
-    for row in days[:-1]:
-        for ticker in row.positions:
-            first_held.setdefault(ticker, row.day)
-    changes = defaultdict(dict)
-    for ticker, start in first_held.items():
-        # A position may look flat by the time its split becomes public.
-        # The cutoff is the final simulated close, never the dataset end.
-        history = market.history(ticker, start, as_of=days[-1].day, adjusted=True)
-        dates = [row.day for row in days if row.day >= start and ticker in row.closes]
-        last = None
-        for day, bar in zip(dates, history, strict=True):
-            if bar.get("date", day) != day:
-                raise ValueError(f"Misaligned adjustment for {ticker} on {day}")
-            factor = Fraction(bar["factor"])
-            if last is not None and last != factor:
-                changes[day][ticker] = last / factor
-            last = factor
-    if not changes:
-        return days
+def _history_changes(market, ticker, start, days):
+    """Read factor boundaries through this close, including the final pending check."""
+    history = market.history(ticker, start, as_of=days[-1].day, adjusted=True)
+    dates = (row.day for row in days if row.day >= start and ticker in row.closes)
+    last = None
+    changes = {}
+    for day, bar in zip(dates, history, strict=True):
+        if bar.get("date", day) != day:
+            raise ValueError(f"Misaligned adjustment for {ticker} on {day}")
+        factor = Fraction(bar["factor"])
+        if last is not None and last != factor:
+            changes[day] = last / factor
+        last = factor
+    return changes
 
+
+def _confirmed_changes(market, first_held, days, applied, final):
+    """Keep watching apparently closed positions without reading future notices."""
+    day = days[-1].day
+    changes = {}
+    pending = []
+    for ticker, start in first_held.items():
+        if callable(getattr(market, "share_changes", None)):
+            factors = {}
+            for ex, factor in market.share_changes(ticker, as_of=day).items():
+                if not start < ex <= day:
+                    continue
+                if factor is None:
+                    pending.append((ticker, ex))
+                else:
+                    factors[ex] = factor
+        else:
+            # Older feeds only expose factor changes via their adjusted bars.
+            try:
+                factors = _history_changes(market, ticker, start, days)
+            except PendingAdjustment:
+                if final:
+                    raise
+                factors = applied.get(ticker, {})
+        if not applied.get(ticker, {}).items() <= factors.items():
+            raise PendingAdjustment(f"Previously confirmed share change disputed for {ticker} on {day}")
+        if factors:
+            changes[ticker] = factors
+    return changes, pending
+
+
+def _replay(market, days, trades, initial, fee_rate, changes):
+    """Rebuild the live ledger and report from actual fills, never rerun a decision."""
     fills = defaultdict(list)
     for trade in trades:
         fills[trade.day].append(trade)
@@ -102,8 +129,9 @@ def _reconcile(market, days, trades, initial, fee_rate):
         for ticker in account.positions:
             if market.status(ticker, row.day)["distribution_reset"]:
                 raise ValueError(f"Unresolved distribution for {ticker} on {row.day}")
-            if ticker in changes[row.day]:
-                account.change_units(ticker, changes[row.day][ticker])
+            factor = changes.get(ticker, {}).get(row.day)
+            if factor is not None:
+                account.change_units(ticker, factor)
         for fill in fills[row.day]:
             account.trade(fill.ticker, fill.shares, fill.price)
         if account.cash != row.cash or account.fees != row.fees:
@@ -112,7 +140,7 @@ def _reconcile(market, days, trades, initial, fee_rate):
         restated.append(corrected)
         previous = corrected.equity
         peak = max(peak, previous)
-    return restated
+    return account, restated, peak
 
 
 def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
@@ -140,6 +168,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     account = Portfolio(cash, fee_rate)
     initial = peak = previous = account.cash
     days, trades, rejected = [], [], []
+    first_held, applied = {}, {}
     # Only precommitted orders can fill before the first close.
     targets = validated({} if initial_targets is None else initial_targets)
     for day in sessions:
@@ -198,21 +227,35 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                 fee = account.trade(symbol, -position.shares, price)
                 trades.append(Trade(day, symbol, -position.shares, price, fee, "close"))
 
-        # Reject the entire simulation if the raw price crosses a share change.
         # Check overnight exposure even when the position was sold at the open.
         for symbol in overnight:
+            first_held.setdefault(symbol, days[-1].day)
             status = market.status(symbol, day)
-            if status["pending_adjustment"] or status["distribution_reset"]:
+            if status["distribution_reset"] or (
+                    status["pending_adjustment"] and not callable(getattr(market, "share_changes", None))):
                 raise ValueError(f"Corporate action requires review for {symbol} on {day}")
             window = market.history(symbol, days[-1].day, as_of=day, adjusted=True)
             if len(window) != 2 or window[0]["factor"] != 1:
                 raise ValueError(f"Cannot carry {symbol} across a gap or share change on {day}")
         closes = {s: amount(b["close"]) for s, b in bars.items() if b["series"] == "EQ"}
         days.append(_snapshot(account, day, closes, previous, peak))
+        # Today's open is already fixed. A newly confirmed change can affect
+        # this close's decision and subsequent orders, even after an apparent exit.
+        if first_held:
+            final = day == sessions[-1]
+            changes, pending = _confirmed_changes(market, first_held, days, applied, final)
+            if changes != applied:
+                account, days, peak = _replay(market, days, trades, initial, fee_rate, changes)
+                applied = changes
+            # A sale at the ex-date open still leaves an entitlement. An exit
+            # before that date does not. Test the replayed prior close because
+            # an earlier confirmed split may have restored a hidden position.
+            for ticker, ex in pending:
+                prior = days[bisect_left(sessions, ex) - 1]
+                if ticker in prior.positions and (final or ticker in overnight):
+                    raise PendingAdjustment(f"Unconfirmed share change for {ticker} on {ex}")
         previous = days[-1].equity
         peak = max(peak, previous)
         if day != sessions[-1]:
             targets = validated(decide(days[-1]))
-    if not intraday:
-        days = _reconcile(market, days, trades, initial, fee_rate)
     return Result(initial, tuple(days), tuple(trades), tuple(rejected))

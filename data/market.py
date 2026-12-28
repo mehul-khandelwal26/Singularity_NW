@@ -92,6 +92,11 @@ class Market:
                 result.append(original)
         return result
 
+    def share_changes(self, ticker, *, as_of, opening=False):
+        """Map disclosed ex-dates to confirmed factors, or None while pending."""
+        key, close = self._close(ticker, as_of, opening)
+        return self._book.changes_as_of(key, as_of=close)
+
     def events(self, ticker, *, as_of, opening=False):
         """Cumulative disclosed portfolio terms and confirmed share changes."""
         key, close = self._close(ticker, as_of, opening)

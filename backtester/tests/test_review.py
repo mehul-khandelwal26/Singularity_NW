@@ -12,24 +12,28 @@ from data.market import Market
 from data.share_basis import PendingAdjustment
 
 DAYS = tuple(date(2024, 1, i) for i in range(1, 6))
+EXTENDED = DAYS + (date(2024, 1, 8), date(2024, 1, 9))
 
 
-def feed(*, split=False, volume=100, blocked=False):
+def feed(*, split=False, volume=100, blocked=False, days=DAYS, confirmation=DAYS[4]):
     bars, grid = [], {}
     for ticker in ("A", "B"):
-        for i, day in enumerate(DAYS):
+        for i, day in enumerate(days):
             price = 50 if split and i else 100
+            if ticker == "A" and day == EXTENDED[-1]:
+                price = 40
             bars.append(dict(security_id=ticker, symbol=ticker, isin=ticker, date=day,
                              series="EQ", open=price, high=price, low=price, close=price,
                              volume=volume if ticker == "A" else 100, turnover=1000))
             grid[ticker, day] = dict(schedule_permitted=not (blocked and ticker == "A"),
                                      restriction="weekly" if blocked else "",
-                                     distribution_reset=False, pending_adjustment=split and i == 3)
+                                     distribution_reset=False,
+                                     pending_adjustment=split and ticker == "A" and DAYS[3] <= day < confirmation)
     event = dict(category="split", security_id="A", eligible="True", status="ready",
-                 ex_date=str(DAYS[1]), announcement=str(DAYS[2]), confirmation_session=str(DAYS[4]),
+                 ex_date=str(DAYS[1]), announcement=str(DAYS[2]), confirmation_session=str(confirmation),
                  series="EQ", identity="resolved", review="", ratio="2:1", factor="2",
                  old_face="10", new_face="5", source_id="late")
-    return Market({"A": "A", "B": "B"}, DAYS, bars, grid, [event] if split else [], [])
+    return Market({"A": "A", "B": "B"}, days, bars, grid, [event] if split else [], [])
 
 
 def test_late_split_reconciles_closed_trade_without_changing_signals():
@@ -69,6 +73,77 @@ def test_closed_trade_pending_notice_stops_unresolved_report():
     with pytest.raises(PendingAdjustment):
         simulate(feed(split=True), ["A"], DAYS[0], DAYS[3], lambda _: {"A": 0},
                  cash=1000, initial_targets={"A": 5})
+
+
+@pytest.mark.parametrize("target", [5, 0])
+def test_late_split_updates_strategy_before_next_order(target):
+    seen = []
+
+    def decide(row):
+        seen.append(row)
+        return {"A": 0 if row.day < DAYS[4] else target}
+
+    result = simulate(feed(split=True, days=EXTENDED), ["A"], DAYS[0], EXTENDED[-1],
+                      decide, cash=1000, initial_targets={"A": 5})
+    assert [row.day for row in seen] == list(EXTENDED[:-1])
+    assert all(not row.positions and row.equity == D("749.25") for row in seen[1:4])
+    assert seen[4].positions["A"].shares == 5
+    assert seen[4].positions["A"].cost == D("250.25")
+    assert seen[4].cash == D("749.25") and seen[4].equity == D("999.25")
+    assert seen[4:] == list(result.days[4:-1])
+    fills = [(DAYS[0], 5), (DAYS[1], -5)]
+    if not target:
+        fills.append((EXTENDED[5], -5))
+    assert [(t.day, t.shares) for t in result.trades] == fills
+    final = result.days[-1]
+    if target:
+        assert final.positions["A"].shares == 5
+        assert final.fees == D("0.75") and final.equity == D("949.25")
+    else:
+        assert not final.positions
+        assert final.fees == D("1") and final.equity == final.cash == D("999")
+    assert summarize(result)["closed_trades"] == int(target == 0)
+
+
+@pytest.mark.parametrize("history_only", [False, True])
+def test_confirmation_cannot_resize_that_mornings_purchase(history_only):
+    market = feed(split=True, days=EXTENDED)
+    if history_only:
+        market.share_changes = None
+    seen = []
+
+    def decide(row):
+        seen.append(row)
+        return {"A": 0 if row.day < DAYS[3] else 2}
+
+    result = simulate(market, ["A"], DAYS[0], EXTENDED[-1], decide,
+                      cash=1000, initial_targets={"A": 5})
+    # Two new shares were ordered while apparently flat. Only the original
+    # five shares qualify for the split. The next target therefore sells five.
+    assert not seen[3].positions
+    assert [(t.day, t.shares) for t in result.trades] == [
+        (DAYS[0], 5), (DAYS[1], -5), (DAYS[4], 2), (EXTENDED[5], -5)]
+    assert seen[4].positions["A"].shares == 7
+    assert seen[4].positions["A"].cost == D("350.35")
+    assert seen[5].positions["A"].shares == 2
+    assert result.days[-1].equity == D("978.90")
+
+
+def test_delaying_confirmation_delays_the_first_possible_sale():
+    seen = []
+
+    def exit_when_visible(row):
+        seen.append(row)
+        return {"A": 0} if row.positions else {}
+
+    market = feed(split=True, days=EXTENDED, confirmation=EXTENDED[5])
+    result = simulate(market, ["A"], DAYS[0], EXTENDED[-1], exit_when_visible,
+                      cash=1000, initial_targets={"A": 5})
+    assert all(not row.positions for row in seen[1:5])
+    assert seen[5].positions["A"].shares == 5
+    assert [(t.day, t.shares) for t in result.trades] == [
+        (DAYS[0], 5), (DAYS[1], -5), (EXTENDED[6], -5)]
+    assert result.days[-1].cash == result.days[-1].equity == D("949.05")
 
 
 def round_trip(market, cash=1000000, targets=None, slip=0):

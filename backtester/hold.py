@@ -35,6 +35,13 @@ def catalogue():
             scheme = schemes[row["event_id"]]
             events[date.fromisoformat(row["boundary"])].append(
                 (row["ticker"], scheme.category, scheme, scheme.event_id))
+    # The raw cash field alone cannot tell us whether it is quoted per
+    # original or resulting unit. Require review before normalizing a collision.
+    for day, items in events.items():
+        dividends = {s for s, kind, _, _ in items if kind == "dividend"}
+        changes = {s for s, kind, _, _ in items if kind != "dividend"}
+        if dividends & changes:
+            raise ValueError(f"Review dividend basis on {day} for {sorted(dividends & changes)}")
     return events
 
 
@@ -47,7 +54,7 @@ def write_table(path, header, rows):
 
 def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
          fee_rate="0.001"):
-    """Gross claims from pre-boundary holdings. Unpriced claims make NAV undefined."""
+    """Normalized cash terms are per pre-boundary share. Unpriced claims leave NAV blank."""
     symbols = tuple(symbols)
     if (start < EVALUATION or not symbols or len(symbols) != len(set(symbols))
             or type(shares) is not int or shares <= 0):
@@ -66,7 +73,16 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
     boundary = next(boundaries, None)
     for day in days:
         while boundary is not None and boundary <= day:
-            for ticker, kind, terms, source in events[boundary]:
+            # Book every cash term on the same pre-action holding before
+            # changing units or retiring a predecessor, regardless of file order.
+            items = events[boundary]
+            changed = set()
+            for ticker, kind, _, _ in items:
+                if kind != "dividend" and ticker in symbols and ticker not in retired:
+                    if ticker in changed:
+                        raise ValueError(f"Review same-day entitlement basis for {ticker} on {boundary}")
+                    changed.add(ticker)
+            for ticker, kind, terms, source in sorted(items, key=lambda item: item[1] != "dividend"):
                 units = account.quantity(ticker)
                 if not units or ticker in retired:
                     continue

@@ -2,14 +2,42 @@
 
 Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
 Codex ran these checks on 28 December 2026 using Windows, Python 3.13.5
-and local changes based on `66e52a1`. The [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026)
-covers the review and open issues.
+and local changes based on `ce15127`. The reviewer maintains the
+[project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
-## Retest after Mehul's review
+## Extended review of PR #3
+
+Both runs of `python -B -m pytest -p no:cacheprovider -q` passed all 654 tests,
+including 98 backtester tests. The [original regression file](tests/test_review.py)
+now covers the strategy's next orders. The [extended cases](tests/test_extended_review.py)
+cover exposure, entitlement order and corrupted reports.
+
+| Finding in the review log | Developer retest |
+| --- | --- |
+| 1. Late confirmation | On 5 January the strategy saw five shares. A target of five caused no purchase on 8 January. Equity on 9 January was INR 949.25 including INR 0.75 in fees. A target of zero sold five shares and ended at INR 999.00. |
+| 4. Actions after exit | JUBLFOOD retained INR 99,797.425 through 19 April 2022. RELIANCE retained INR 99,951.02225 through 28 October 2024. Each position was empty before its ex-date. |
+| 5. Same-day cash and split | Both input orders gave ten shares, INR 15 in dividends on the five original shares and INR 1,015 equity. Ambiguous raw terms require review. |
+| 6. Overnight report | The verifier accepted INR 1,014.50. It rejected the altered INR 50,514.50 report even with matching totals, along with inflated income, an unknown source, an omitted row and a repeated row. |
+| 7. Intraday report | On an idle session the verifier rejected an invalid date, duplicate date, incorrect realized or unrealized profit, 9,900% return, 9,900% drawdown and incorrect cash. |
+
+For each of the seven historical splits and bonuses, the account bought
+five shares three sessions before the ex-date and sold them the next morning.
+Runs ending the session before the action, on the ex-date and on each of the
+next two sessions preserved the sale proceeds in all 28 cases.
+
+Two fresh runs of `python -m backtester.study` and `python -m backtester.verify`
+used separate output folders (`build/extended-review-1` and
+`build/extended-review-2`). Each verified 362,156 intraday fills, 1,241
+overnight valuations and ten claim legs. All 51 files matched each other
+and the previous study byte for byte. The historical strategy results below
+are unchanged. The valuation assumptions in [SETTLEMENTS.md](SETTLEMENTS.md)
+still apply.
+
+## Original review cases
 
 The [regression tests](tests/test_review.py) reproduce the three issues from
-`a0f11ad`. Run `python -m pytest -q backtester/tests/test_review.py` for
-the 13 targeted cases.
+`a0f11ad`. Run `python -m pytest -q backtester/tests/test_review.py backtester/tests/test_extended_review.py`
+for all 40 review cases.
 
 1. **Late split.** The strategy sold five shares at INR 50. On confirmation,
    replaying the fills left INR 750 in cash and five unsold shares worth
@@ -27,11 +55,8 @@ the 13 targeted cases.
    Those outcomes did not change opening funds allocated to later orders.
    The minimum observed daily EQ volume during evaluation was 3,147 shares.
 
-The two new study runs matched each other and the original 51 files byte
-for byte. Both used the [local BSE inputs](SETTLEMENTS.md#local-inputs).
-The verifier reconciled all 1,241 overnight balances and ten claim legs.
-These are developer results. Independent overnight review still requires
-the three BSE files and the local 33-row SpiceJet extension.
+Independent overnight review requires the [local BSE inputs](SETTLEMENTS.md#local-inputs)
+and the local 33-row SpiceJet extension.
 
 ## Week 1 portfolio exercise
 
