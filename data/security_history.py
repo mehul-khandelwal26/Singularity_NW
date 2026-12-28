@@ -52,13 +52,13 @@ def expected(ticker, anchor, day):
     return symbol, isin, symbol_date
 
 
-def observations(symbols, isins, end, *, archives=None):
+def observations(symbols, isins, end, *, archives=None, price_hashes=None):
     entries = tejhq.load_manifest(tejhq.ROOT)
     for year in range(FIRST.year, end.year + 1):
         path = tejhq.ROOT / f"nse_{year}.parquet"
-        with path.open("rb") as source:
-            tejhq.verify_file(source, entries[path.name])
-            table = tejhq.selected_rows(source, year, FIRST, min(end, tejhq.COVERAGE_END))
+        if price_hashes is not None and entries[path.name]["sha256"] != price_hashes[path.name]:
+            raise ValueError(f"Supporting price publication mismatch for {path.name}")
+        table = tejhq.verified_table(path, entries[path.name], year, FIRST, min(end, tejhq.COVERAGE_END))
         # Keep both sides of possible ticker reuse and shared ISINs.
         mask = pc.or_(pc.is_in(table["symbol"], value_set=pa.array(sorted(symbols))),
                       pc.is_in(table["isin"], value_set=pa.array(sorted(isins))))

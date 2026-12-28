@@ -1,28 +1,56 @@
 """Replay intraday orders and overnight entitlements from the source records."""
 import argparse
 import csv
-import json
-from collections import defaultdict
+import re
+from collections import Counter, defaultdict
 from datetime import date
 from decimal import Decimal as D
 from fractions import Fraction
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from statistics import mean, stdev
 
-from data import dataset, portfolio_events
+from data import actions, dataset, portfolio_events, security_history, snapshot
+from data.bhavcopy.calendar import FIRST
 from data.cleaning import END, EVALUATION
 from data.market import load
 from data.portfolio_terms import SCHEMES
 from data.share_basis import AUTOMATIC
-from . import bse
-from .hold import catalogue
-from .overnight import fraction_rate, mark_origin, supplementary_income
-from .report import chart
+from . import bse, schema
+from .hold import catalogue, validate_boundaries
+from .overnight import supplementary_income, supporting_prices
+from .portfolio import precision
+from .report import chart_text
 
 
 def read(path):
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        yield from csv.DictReader(stream)
+    with TextIOWrapper(BytesIO(snapshot.content(path)), encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        header = next(reader, [])
+        if not header or len(set(header)) != len(header):
+            raise ValueError(f"Invalid header {path}")
+        integers = {"signed_shares", "shares", "units", "sessions", "whole", "before",
+                    "after", "missing", "claims"}
+        numbers = set(("cash equity realized unrealized fees daily_return drawdown price fee "
+                       "initial final return price_equity dividend accrued gross_equity close "
+                       "gross_dividend accrued_dividends whole_value fraction_value amount value "
+                       "originals dividends fractions prelisting income stale_in_originals").split())
+        numeric = numbers.intersection(header)
+        integral = integers.intersection(header)
+        if path.name == "modeled_equity.csv":
+            numeric.add("whole")
+            integral.discard("whole")
+        for values in reader:
+            row = dict(zip(header, values, strict=True))
+            for field in integral:
+                if not re.fullmatch(r"-?(0|[1-9][0-9]*)", row[field]):
+                    raise ValueError(f"Invalid integer {path}:{reader.line_num} {field}")
+            for field in numeric:
+                if row[field] == "" and field in ("close", "equity"):
+                    continue
+                if not schema.decimal_string(row[field]):
+                    raise ValueError(f"Invalid number {path}:{reader.line_num} {field}")
+            yield row
 
 
 def require(valid, message):
@@ -43,26 +71,64 @@ def calendar(prices, summary, market):
 
 def check_metrics(info, expected, label):
     for field, value in expected.items():
-        if field in info:
-            actual = info[field]
-            require((actual is None and value is None) or
-                    (actual is not None and value is not None and D(actual) == value),
-                    f"Incorrect {field} in {label}")
+        require(field in info, f"Missing {field} in {label}")
+        actual = info[field]
+        if value is None:
+            valid = actual is None
+        elif type(value) is int:
+            valid = type(actual) is int and actual == value
+        else:
+            valid = (type(actual) in (int, D) or schema.decimal_string(actual)) and D(actual) == value
+        require(valid, f"Incorrect {field} in {label}")
+
+
+def ledger_metrics(info, expected, label, full):
+    # Standalone ledger probes can supply a projection. A study always
+    # requires the closed schema, even for null or zero metrics.
+    if not full:
+        expected = {k: v for k, v in expected.items() if k in info}
+    check_metrics(info, expected, label)
+
+
+def check_periods(folder, days, balances, initial):
+    rows = []
+    for label, lo, hi in (("build", 2021, 2023), ("validation", 2024, 2024), ("test", 2025, 2026)):
+        indices = [i for i, d in enumerate(days) if lo <= int(d[:4]) <= hi]
+        if indices:
+            i, j = indices[0], indices[-1]
+            opening = balances[i-1] if i else initial
+            rows.append((label, days[i], days[j], str(j-i+1), opening, balances[j],
+                         balances[j]/opening - 1))
+    for row, expected in zip(read(folder / "periods.csv"), rows, strict=True):
+        actual = tuple(row.values())
+        require(actual[:4] + tuple(map(D, actual[4:])) == expected,
+                f"Incorrect period {folder.name} {expected[0]}")
 
 
 def check_claim_price(item, scheme, leg, when, markets):
     """Check reported values against source quotes and the stated fraction policy."""
     bars = markets[leg.isin]
-    price = D(str(bars[when]["close"]))
+    bar = bars[when]
+    symbol, isin, _ = security_history.expected(leg.ticker, leg.isin, when)
+    require(bar["series"] in ("EQ", "BE") and bar["volume"] > 0
+            and (bar["symbol"], bar["isin"]) == (symbol, isin), f"Invalid quote {leg.isin} {when}")
+    price = D(str(bar["close"]))
     part = Fraction(item["fraction"])
-    rate, method = (fraction_rate(scheme.origin, leg.leg_id, when, bars)
-                    if part else (None, "whole only"))
-    expected = (price if rate is None else rate) * part.numerator / part.denominator
+    rate, method = price, "floating fraction" if part else "whole only"
+    if part and scheme.origin == "MINDTREE" and when >= date(2022, 12, 31):
+        quotes = [D(str(v["close"])) for d, v in bars.items() if date(2022, 12, 5) <= d < date(2023, 1, 1)]
+        rate, method = sum(quotes)/len(quotes), "December close average estimate"
+    elif part and scheme.origin == "TATACOFFEE" and when >= date(2024, 3, 13):
+        rate = {"coffee_merger": D("20.812")*55, "plantation_transfer": D("52.395")*22}[leg.leg_id]
+        method = "issuer unit rate"
+    elif part and scheme.origin == "TV18BRDCST" and when >= date(2024, 12, 20):
+        rate, method = D(18985671)/254110, "pooled distribution average"
+    expected = rate * part.numerator / part.denominator
     require(price == D(item["close"]) and D(item["fraction_value"]) == expected
             and item["method"] == method, f"Invalid claim price for {leg.isin} on {when}")
 
 
-def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=None, audit=None):
+def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=None, audit=None, series=None):
     """Rebuild the expected order sequence from signals, never from fill order."""
     initial = peak = cash = D(summary["cash"])
     turnover = max_drawdown = D(0)
@@ -75,10 +141,16 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
     for day, ticker in expected:
         requests[day].append(ticker)
     transactions = defaultdict(list)
+    last_day = ""
     for fill in read(folder / "trades.csv"):
+        require(fill["date"] >= last_day, f"Unordered trade in {folder}")
+        last_day = fill["date"]
         transactions[fill["date"]].append(fill)
     rejects = {}
+    last_day = ""
     for row in read(folder / "rejected.csv"):
+        require(row["date"] >= last_day, f"Unordered rejection in {folder}")
+        last_day = row["date"]
         key = row["date"], row["ticker"]
         require(key in expected and key not in rejects and int(row["signed_shares"]) == amount,
                 f"Unexpected rejection {key}")
@@ -163,17 +235,20 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
             require(D(row[field]) == value, f"Incorrect {field} on {day}")
     info = summary[folder.name]
     require(not transactions and not requests and not rejects
-            and cash == D(info["final"]) and fees == D(info["fees"])
+            and info["final"] is not None and cash == D(info["final"]) and fees == D(info["fees"])
             and filled == info["closed_trades"] and rejection_count == info["rejected"],
             f"Order mismatch in {folder}")
     volatility = stdev(returns) if len(days) > 1 else None
     elapsed = (date.fromisoformat(days[-1]) - date.fromisoformat(days[0])).days
-    check_metrics(info, dict(total_return=cash/initial-1, max_drawdown=max_drawdown,
+    if series is not None:
+        check_periods(folder, days, balances, initial)
+        series[folder.name] = [dict(date=d, equity=v) for d, v in zip(days, balances)]
+    ledger_metrics(info, dict(total_return=cash/initial-1, max_drawdown=max_drawdown,
                              daily_volatility=volatility, turnover=turnover/mean(balances),
                              daily_sharpe=mean(returns)/volatility if volatility else None,
                              win_rate=D(wins)/filled if filled else None,
                              cagr=(cash/initial)**(D("365.25")/elapsed)-1 if elapsed >= 730 else None,
-                             fills=2*filled, tickers_filled=len(traded)), folder.name)
+                             fills=2*filled, tickers_filled=len(traded)), folder.name, series is not None or "schema" in summary)
     return 2 * filled
 
 
@@ -220,14 +295,17 @@ def check_events(day, terms, reported, units, expected):
     return dividend
 
 
-def check_overnight(folder, prices, summary, *, market=None):
+def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms=None):
     """Rebuild unit balances and valuation totals independently of hold()."""
     stats = summary["overnight_all"]
     days = calendar(prices, summary, market)
     initial = peak = previous = cash = D(summary["cash"])
     worst = D(0)
-    terms = catalogue()
+    full = symbols is not None
+    modeled = not full or folder.name == "hold_all"
+    terms = catalogue() if terms is None else terms
     units = {}
+    fees = D(0)
     for row in read(folder / "entries.csv"):
         day, symbol = row["date"], row["ticker"]
         qty = int(row["shares"])
@@ -236,9 +314,15 @@ def check_overnight(folder, prices, summary, *, market=None):
         require(day == days[0] and symbol not in units and qty == summary["shares"]
                 and D(row["fee"]) == value / 1000 and D(row["price"]) * qty == value,
                 f"Bad opening holding {symbol}")
+        if full:
+            require(symbol in symbols and int(prices[day, symbol]["volume"]) >= qty
+                    and market.schedule(symbol, date.fromisoformat(day))["schedule_permitted"],
+                    f"Invalid basket entry {symbol}")
+        fees += value/1000
         units[symbol] = qty
         cash -= value + value / 1000
-    require(len(units) == summary["symbols"] and cash >= 0, "Incomplete or unfunded basket")
+    complete = units.keys() == symbols if full else len(units) == summary["symbols"]
+    require(complete and cash >= 0, "Incomplete or unfunded basket")
 
     def group(file, field="date"):
         result = defaultdict(list)
@@ -251,19 +335,26 @@ def check_overnight(folder, prices, summary, *, market=None):
     expected = {}
     events = group("events.csv", "boundary")
     marks = group("marks.csv")
-    claims = group("claim_marks.csv")
-    payouts = group("recipient_income.csv")
+    event_count = sum(map(len, events.values()))
+    claims = group("claim_marks.csv") if modeled else {}
+    payouts = group("recipient_income.csv") if modeled else {}
+    if full and modeled:
+        require(list(read(folder / "ending_claims.csv")) == claims.get(days[-1], []),
+                "Ending claims differ from final daily marks")
     rates = supplementary_income(terms) if claims else {}
-    markets = portfolio_events.market_rows() if claims else {}
+    markets = supporting_prices() if claims else {}
     gaps = {}
-    for gap in read(folder / "gap_marks.csv"):
+    sources = Counter()
+    missing_rows = []
+    blanks = 0
+    for gap in read(folder / "gap_marks.csv") if modeled else ():
         key = gap["date"], gap["ticker"]
         require(key not in gaps, f"Duplicate gap {key}")
         gaps[key] = gap
     other = bse.prices() if any(s == "SPICEJET" for _, s in gaps) else {}
     last_quotes = {}
     original_income = income = D(0)
-    daily = list(read(folder / "modeled_equity.csv"))
+    daily = list(read(folder / "modeled_equity.csv")) if modeled else [dict(date=d) for d in days]
     require([row["date"] for row in daily] == days, "Missing or duplicate overnight dates")
     for row, strict in zip(daily, read(folder / "equity.csv"), strict=True):
         day = row["date"]
@@ -283,6 +374,7 @@ def check_overnight(folder, prices, summary, *, market=None):
                 require(mark["series"] == "EQ" and price == D(mark["close"]), "EQ price mismatch")
                 last_quotes[sym] = when, price, "NSE EQ"
             else:
+                require(modeled, f"Unexpected missing small basket quote {day} {sym}")
                 missing += 1
                 gap = gaps.pop((day, sym), None)
                 require(gap is not None and int(gap["units"]) == units[sym], f"Invalid gap {day} {sym}")
@@ -291,7 +383,20 @@ def check_overnight(folder, prices, summary, *, market=None):
                 # Carry the last quote under the frozen portfolio key even
                 # when the dated trading symbol changed (IBREALEST to EMBDL).
                 bar = dict(raw[0], ticker=sym) if raw else dict(ticker=sym, series="", close="")
-                price, label, quoted = mark_origin(bar, when, last_quotes, other)
+                missing_rows.append((day, sym, bar["series"] or "missing"))
+                if raw or (sym == "SPICEJET" and when in other):
+                    label = "NSE BE" if raw else "BSE"
+                    price = D(str(bar["close"])) if raw else other[when]
+                    quoted = when
+                    last_quotes[sym] = when, price, label
+                else:
+                    allowed = ((sym == "IBREALEST" and "2026-04-10" <= day < "2026-05-06")
+                               or (sym == "SPICEJET" and
+                                   ("2023-05-02" <= day < "2024-07-08" or day >= "2026-12-10")))
+                    require(allowed and sym in last_quotes, f"Unsupported carry {sym} {day}")
+                    quoted, price, prior_source = last_quotes[sym]
+                    label = "carried " + prior_source
+                sources[label] += 1
                 require(mark["series"] == bar["series"] and mark["close"] == str(bar["close"])
                         and gap["source"] == label and gap["price_date"] == str(quoted)
                         and price == D(gap["close"]) and price * units[sym] == D(gap["value"]),
@@ -306,6 +411,11 @@ def check_overnight(folder, prices, summary, *, market=None):
                 and (strict["equity"] == "" if missing or expected else
                      D(strict["equity"]) == cash + originals + original_income),
                 f"Strict ledger mismatch on {day}")
+        strict_value = None if missing or expected else cash + originals + original_income
+        blanks += strict_value is None
+        if not modeled:
+            require(not expected, f"Unexpected claim in {folder.name}")
+            continue
         covered = set()
         due = []
         whole = fractions = pending = D(0)
@@ -318,6 +428,8 @@ def check_overnight(folder, prices, summary, *, market=None):
             if item["leg"] == "bundle":
                 scheme = schemes[key[0]]
                 keys = {(key[0], leg.leg_id) for leg in scheme.legs}
+                require((item["isin"], item["fraction"], item["method"]) ==
+                        ("", "", "prelisting group estimate"), f"Incorrect bundle metadata {day}")
                 require(scheme.category == "demerger" and keys <= expected.keys() and
                         all(leg.listing > day and qty == expected[key[0], leg.leg_id]
                             for leg in scheme.legs), "Invalid prelisting bundle")
@@ -331,7 +443,7 @@ def check_overnight(folder, prices, summary, *, market=None):
             else:
                 keys = {key}
                 require(key in expected and qty == int(expected[key])
-                        and qty + Fraction(item["fraction"]) == expected[key], f"Ratio mismatch {key}")
+                        and item["fraction"] == str(expected[key]-qty), f"Ratio mismatch {key}")
                 scheme, leg = definitions[key]
                 # A merger claim can reference an already quoted successor.
                 # Only newly demerged securities need the prelisting bundle.
@@ -362,51 +474,218 @@ def check_overnight(folder, prices, summary, *, market=None):
                 and D(row["daily_return"]) == equity / previous - 1 and D(row["drawdown"]) == fall,
                 f"Overnight ledger mismatch {day}")
         previous = equity
-    check_metrics(stats, dict(total_return=equity/initial-1, max_drawdown=worst, sessions=len(days),
+    require(not any((marks, gaps, claims, payouts, events)), f"Unexpected rows in {folder}")
+    if full:
+        require(Counter(tuple(r.values()) for r in read(folder / "gaps.csv")) == Counter(missing_rows),
+                f"Incorrect gap inventory in {folder}")
+        inventory = []
+        for key, units_due in expected.items():
+            scheme, leg = definitions[key]
+            inventory.append((scheme.ex or scheme.suspension, scheme.origin, *key, leg.isin,
+                              str(int(units_due)), str(units_due-int(units_due)), leg.fraction_policy))
+        require(Counter(tuple(r.values()) for r in read(folder / "claims.csv")) == Counter(inventory),
+                f"Incorrect claim inventory in {folder}")
+        check_metrics(summary[folder.name], dict(initial=initial, final=strict_value,
+                      fees=fees, dividends=original_income, events=event_count, claims=len(expected),
+                      missing_marks=len(missing_rows), unvalued_days=blanks), folder.name)
+        if not modeled:
+            return
+        require(stats["basis"] == "modeled economic value, not confirmed settlement"
+                and stats["gap_marks"] == dict(sources), "Incorrect valuation basis or source counts")
+    ledger_metrics(stats, dict(total_return=equity/initial-1, max_drawdown=worst, sessions=len(days),
                               recipient_income=income, fractions=fractions, ending_whole_value=whole,
                               stale_at_end=stale, pending_group_value=pending,
-                              ending_excluding_fractions_and_stale=equity-fractions-stale), "overnight_all")
-    require(not any((marks, gaps, claims, payouts, events)) and len(expected) == stats["claims"]
-            and D(daily[-1]["equity"]) == D(stats["final"]), "Incomplete overnight ledger")
+                              ending_excluding_fractions_and_stale=equity-fractions-stale), "overnight_all", full)
+    require(len(expected) == stats["claims"]
+            and stats["final"] is not None and D(daily[-1]["equity"]) == D(stats["final"]), "Incomplete overnight ledger")
     print(len(days), "overnight valuations and", len(expected), "claim legs reconciled")
 
 
-def verify(folder):
-    summary = json.loads((folder / "summary.json").read_text())
-    market = load()
-    prices = {(r["date"], r["ticker"]): r for r in read(dataset.OUTPUT)}
-    dates = [str(day) for day in market.sessions(date.fromisoformat(min(d for d, _ in prices)), END)]
-    study_days = market.sessions(EVALUATION, END)
-    require((summary["first"], summary["last"], summary["sessions"], summary["cash"], summary["shares"])
-            == (str(study_days[0]), str(study_days[-1]), len(study_days), 1000000, 5),
-            "Incorrect study dates or opening parameters")
-    prior = dict(zip(dates[1:], dates))
-    universe = {s for _, s in prices}
-    seen, eligible, entries = set(), set(), set()
-    for row in read(folder / "signals.csv"):
-        key = day, ticker = row["execution_date"], row["ticker"]
-        require(key not in seen and ticker in universe and prior.get(day) == row["decision_date"]
-                and summary["first"] <= day <= summary["last"]
-                and row["target"] in ("", "0", str(summary["shares"])), f"Invalid signal {key}")
-        seen.add(key)
-        if row["target"]:
-            eligible.add(key)
-            if int(row["target"]):
+def signal_inputs():
+    """Read notice terms directly, independently of the adjusted bars and readiness grid."""
+    _, _, summary, audit = dataset.sources()
+    folder, _ = dataset.checked(portfolio_events.OUTPUT, summary["inputs"]["portfolio"],
+                                ("portfolio_events.csv",))
+    notices = defaultdict(list)
+    for row in actions.read(audit / "corporate_actions_normalized.csv"):
+        if row["category"] in AUTOMATIC and row["status"] != "duplicate":
+            notices[row["frozen"]].append(row)
+    for row in actions.read(folder / "portfolio_events.csv"):
+        if row["category"] == "demerger" and row["frozen"] == "True":
+            notices[row["ticker"]].append(row)
+    return notices
+
+
+def target(window, ticker, prices, notices, market):
+    a, _, c = window
+    bars = [prices.get((d, ticker)) for d in window]
+    if (not all(bars) or int(bars[-1]["volume"]) <= 0
+            or not market.schedule(ticker, date.fromisoformat(c))["schedule_permitted"]):
+        return ""
+    closes = [Fraction(str(r["close"])) for r in bars]
+    for event in notices:
+        ex = event["ex_date"]
+        if not a < ex <= c:
+            continue
+        if event["category"] == "demerger":
+            if event["information_from"] <= c:
+                return ""
+            continue
+        if event.get("announcement", "") >= c:
+            continue
+        conflict = event.get("conflict_from")
+        confirmation = event.get("confirmation_session")
+        if (not confirmation or confirmation > c or (conflict and conflict <= c)
+                or (not conflict and event["eligible"] != "True")):
+            return ""
+        ratio = Fraction(event["ratio"].replace(":", "/")) + (event["category"] == "bonus")
+        require(ratio == Fraction(event["factor"]), f"Wrong factor {ticker} {ex}")
+        for i, day in enumerate(window):
+            if day < ex:
+                closes[i] /= ratio
+    # The data contract rounds each rebased observation to 18 decimal places.
+    x, y, z = (round(v * 10**18) for v in closes)
+    return "5" if 2*z > x+y else "0"
+
+
+def check_signals(folder, prices, market, notices, dates, start):
+    entries, eligible = set(), set()
+    rows = read(folder / "signals.csv")
+    require(start >= 3, "Missing warm-up history")
+    for i in range(start, len(dates)):
+        window = dates[i-3:i]
+        for ticker in sorted(market.universe):
+            key = dates[i], ticker
+            expected = target(window, ticker, prices, notices[ticker], market)
+            row = next(rows, None)
+            require(row is not None and tuple(row.values()) == (window[-1], *key, expected),
+                    f"Incorrect signal {key}, expected {expected!r} at {window[-1]}, got {row}")
+            if expected:
+                eligible.add(key)
+            if expected == "5":
                 entries.add(key)
-    require(len(universe) == summary["symbols"] and len(seen) == len(universe) * summary["sessions"]
-            and len(seen - eligible) == summary["unavailable"], "Incomplete universe")
-    for name, rate, slip in (("intraday", ".001", "0"), ("intraday_baseline", ".001", "0"),
-                             ("no_fee", "0", "0"), ("double_fee", ".002", "0"),
-                             ("slippage_5bps", ".001", ".0005")):
+    require(next(rows, None) is None, "Unexpected signal rows")
+    return entries, eligible
+
+
+def check_infy(folder, prices, market, days, entries, eligible, terms, info):
+    initial = previous = cash = peak = D(1000000)
+    cost = realized = fees = gross = income = worst = D(0)
+    qty = wins = closed = fills = 0
+    returns, balances = [], []
+    trades = read(folder / "trades.csv")
+    require(not list(read(folder / "rejected.csv")), "Unexpected INFY rejection")
+    for day, row, accrual in zip(days, read(folder / "equity.csv"),
+                                  read(folder / "income.csv"), strict=True):
+        when = date.fromisoformat(day)
+        key = day, "INFY"
+        credit = D(0)
+        for ticker, kind, rate, source in terms.get(when, ()):
+            if ticker == "INFY" and qty:
+                require(kind == "dividend", f"Unsupported INFY event {source}")
+                credit += qty * rate
+        income += credit
+        delta = (5 * (key in entries) - qty) if key in eligible else 0
+        bar = prices.get(key)
+        if delta:
+            require(bar and market.schedule("INFY", when)["schedule_permitted"]
+                    and int(bar["volume"]) >= abs(delta), f"Blocked INFY fill {day}")
+            price = D(bar["open"])
+            fee = abs(delta)*price/1000
+            trade = next(trades, None)
+            require(trade and (trade["date"], trade["ticker"], int(trade["signed_shares"]),
+                               D(trade["price"]), D(trade["fee"]), trade["session"])
+                    == (day, "INFY", delta, price, fee, "open"), f"Incorrect INFY trade {day}")
+            cash -= delta*price + fee
+            fees += fee
+            gross += abs(delta)*price
+            fills += 1
+            if delta > 0:
+                cost = price*delta + fee
+            else:
+                profit = -price*delta - fee - cost
+                realized += profit
+                closed += 1
+                wins += profit > 0
+                cost = D(0)
+            qty += delta
+        require(cash >= 0 and (not qty or bar), f"Unfunded or unpriced INFY {day}")
+        mark = qty*D(bar["close"]) if qty else D(0)
+        equity = cash + mark
+        peak = max(peak, equity)
+        drawdown = (peak-equity)/peak
+        worst = max(worst, drawdown)
+        balances.append(equity)
+        returns.append(equity/previous-1)
+        previous = equity
+        require(row["date"] == day and tuple(map(D, list(row.values())[1:])) ==
+                (cash, equity, realized, mark-cost, fees, returns[-1], drawdown),
+                f"Incorrect INFY ledger {day}")
+        require(accrual["date"] == day and tuple(map(D, list(accrual.values())[1:])) ==
+                (equity, credit, income, equity+income), f"Incorrect INFY income {day}")
+    require(next(trades, None) is None, "Extra INFY trades")
+    check_periods(folder, days, balances, initial)
+    vol = stdev(returns) if len(days) > 1 else None
+    elapsed = (date.fromisoformat(days[-1])-date.fromisoformat(days[0])).days
+    check_metrics(info, dict(final=equity, fees=fees, rejected=0, fills=fills, closed_trades=closed,
+                             tickers_filled=int(bool(fills)), win_rate=D(wins)/closed if closed else None,
+                             dividends=income, gross_final=equity+income, total_return=equity/initial-1,
+                             daily_volatility=vol, daily_sharpe=mean(returns)/vol if vol else None,
+                             cagr=(equity/initial)**(D("365.25")/elapsed)-1 if elapsed >= 730 else None,
+                             turnover=gross/mean(balances), max_drawdown=worst), "overnight_infy")
+
+
+@precision()
+@snapshot.publication()
+def verify(folder):
+    schema.inventory(folder)
+    summary = schema.summary(folder / "summary.json")
+    market = load()
+    prices = {}
+    for row in read(dataset.OUTPUT):
+        key = row["date"], row["ticker"]
+        require(key not in prices, f"Duplicate price {key}")
+        prices[key] = row
+    dates = list(map(str, market.sessions(FIRST, END)))
+    # The convenient CSV and the cleaned publication have different trust
+    # paths. Neither can independently override the other.
+    observed = 0
+    for ticker in market.universe:
+        for bar in market.history(ticker, FIRST, as_of=END):
+            if bar["series"] != "EQ":
+                continue
+            key = str(bar["date"]), ticker
+            require(key in prices and all(prices[key][k] == str(bar[k]) for k in dataset.FIELDS[2:]),
+                    f"Export differs from raw market {key}")
+            observed += 1
+    require(observed == len(prices), "Unexpected raw price rows")
+    days = list(map(str, market.sessions(EVALUATION, END)))
+    require((summary["first"], summary["last"], summary["sessions"], summary["cash"],
+             summary["shares"], summary["symbols"])
+            == (days[0], days[-1], len(days), 1000000, 5, len(market.universe)),
+            "Incorrect study parameters")
+    entries, eligible = check_signals(folder, prices, market, signal_inputs(), dates, dates.index(days[0]))
+    require(len(days)*len(market.universe)-len(eligible) == summary["unavailable"],
+            "Incorrect availability")
+    terms = catalogue()
+    validate_boundaries(terms, list(map(date.fromisoformat, days)))
+    check_infy(folder / "overnight_infy", prices, market, days, entries, eligible, terms,
+               summary["overnight_infy"])
+    series = {}
+    for name, (rate, slip) in schema.SCENARIOS.items():
         expected = eligible if name == "intraday_baseline" else entries
         audit = []
         count = check_scenario(folder / name, prices, expected, summary, D(rate), D(slip),
-                               market=market, audit=audit)
+                               market=market, audit=audit, series=series)
         shortages = [cost - cash for _, _, reason, cash, cost in audit if reason == "insufficient cash"]
         print(name, count, "fills reconciled,", len(audit), "rejections verified,",
               len(shortages), "cash shortages, smallest INR", min(shortages, default=0))
-    check_overnight(folder / "hold_all", prices, summary, market=market)
-    chart(folder)
+    for name, symbols in (("hold_infy", {"INFY"}),
+                          ("share_changes", set("JUBLFOOD BPCL MAZDOCK NAUKRI COFORGE METROPOLIS".split())),
+                          ("hold_all", set(market.universe))):
+        check_overnight(folder / name, prices, summary, market=market, symbols=symbols, terms=terms)
+    require((folder / "equity.svg").read_text(encoding="utf8") == chart_text(series),
+            "Chart does not match verified balances")
 
 
 if __name__ == "__main__":

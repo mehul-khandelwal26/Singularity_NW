@@ -4,14 +4,15 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 
-from data import actions, dataset, portfolio_events
+from data import actions, dataset, portfolio_events, snapshot
 from data.cleaning import EVALUATION
 from data.entitlements import entitlements
 from data.portfolio_terms import SCHEMES
 from data.share_basis import AUTOMATIC, verified_factor
-from .portfolio import Portfolio, amount
+from .portfolio import Portfolio, amount, precision
 
 
+@snapshot.publication()
 def catalogue():
     _, _, summary, audit = dataset.sources()
     folder, _ = dataset.checked(portfolio_events.OUTPUT, summary["inputs"]["portfolio"],
@@ -52,6 +53,14 @@ def write_table(path, header, rows):
         writer.writerows(rows)
 
 
+def validate_boundaries(events, days):
+    sessions = set(days)
+    for day, terms in events.items():
+        if days[0] <= day <= days[-1] and terms and day not in sessions:
+            raise ValueError(f"Non-session trading boundary {day}")
+
+
+@precision(128, exact=True)
 def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
          fee_rate="0.001"):
     """Normalized cash terms are per pre-boundary share. Unpriced claims leave NAV blank."""
@@ -62,6 +71,7 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
     days = market.sessions(start, end)
     if not days:
         raise ValueError("No sessions")
+    validate_boundaries(events, days)
     account = Portfolio(cash, fee_rate)
     original = account.cash
     entries, journal, claims, daily, gaps = [], [], [], [], []

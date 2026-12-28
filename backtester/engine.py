@@ -10,7 +10,7 @@ from typing import Mapping
 
 from data.cleaning import EVALUATION
 from data.share_basis import PendingAdjustment
-from .portfolio import Portfolio, Position, amount
+from .portfolio import Portfolio, Position, amount, number_of, precision
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,7 @@ class Result:
     rejected: tuple[Rejection, ...] = ()
 
     @property
+    @precision()
     def total_return(self):
         return self.days[-1].equity / self.initial_cash - 1
 
@@ -61,14 +62,21 @@ class Result:
         return max(row.drawdown for row in self.days)
 
 
+@precision(128)
 def _snapshot(account, day, closes, previous, peak):
     positions = account.positions
     equity = account.equity(closes)
     peak = max(peak, equity)
     unrealized = sum((p.shares * closes[s] - p.cost for s, p in positions.items()), Decimal(0))
+    daily_return, drawdown = _ratios(equity, previous, peak)
     return Snapshot(day, MappingProxyType(closes), positions, account.cash,
                     equity, account.realized, unrealized, account.fees,
-                    equity / previous - 1, (peak - equity) / peak)
+                    daily_return, drawdown)
+
+
+@precision()
+def _ratios(equity, previous, peak):
+    return equity / previous - 1, (peak - equity) / peak
 
 
 def _history_changes(market, ticker, start, days):
@@ -91,7 +99,7 @@ def _confirmed_changes(market, first_held, days, applied, final):
     """Keep watching apparently closed positions without reading future notices."""
     day = days[-1].day
     changes = {}
-    pending = []
+    pending = set()
     for ticker, start in first_held.items():
         if callable(getattr(market, "share_changes", None)):
             factors = {}
@@ -99,7 +107,7 @@ def _confirmed_changes(market, first_held, days, applied, final):
                 if not start < ex <= day:
                     continue
                 if factor is None:
-                    pending.append((ticker, ex))
+                    pending.add((ticker, ex))
                 else:
                     factors[ex] = factor
         else:
@@ -110,14 +118,17 @@ def _confirmed_changes(market, first_held, days, applied, final):
                 if final:
                     raise
                 factors = applied.get(ticker, {})
-        if not applied.get(ticker, {}).items() <= factors.items():
-            raise PendingAdjustment(f"Previously confirmed share change disputed for {ticker} on {day}")
+        # Withdrawn or revised terms need an exposure check after earlier
+        # corrections have been replayed, even if the notice disappeared.
+        for ex, old in applied.get(ticker, {}).items():
+            if factors.get(ex) != old:
+                pending.add((ticker, ex))
         if factors:
             changes[ticker] = factors
     return changes, pending
 
 
-def _replay(market, days, trades, initial, fee_rate, changes):
+def _replay(market, days, trades, initial, fee_rate, changes, disputed):
     """Rebuild the live ledger and report from actual fills, never rerun a decision."""
     fills = defaultdict(list)
     for trade in trades:
@@ -127,6 +138,8 @@ def _replay(market, days, trades, initial, fee_rate, changes):
     restated = []
     for row in days:
         for ticker in account.positions:
+            if (ticker, row.day) in disputed:
+                raise PendingAdjustment(f"Disputed share change for {ticker} on {row.day}")
             if market.status(ticker, row.day)["distribution_reset"]:
                 raise ValueError(f"Unresolved distribution for {ticker} on {row.day}")
             factor = changes.get(ticker, {}).get(row.day)
@@ -143,6 +156,7 @@ def _replay(market, days, trades, initial, fee_rate, changes):
     return account, restated, peak
 
 
+@precision(128, exact=True)
 def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
              slippage_bps=0, initial_targets=None, intraday=False):
     """decide(snapshot) returns next-open target quantities. Omitted names hold."""
@@ -151,7 +165,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     symbols = tuple(tickers)
     if not symbols or len(set(symbols)) != len(symbols) or set(symbols) - set(market.universe):
         raise ValueError("Select distinct tickers from the market universe")
-    slip = Decimal(str(slippage_bps)) / 10000
+    slip = number_of(slippage_bps) / 10000
     if not slip.is_finite() or not 0 <= slip < 1:
         raise ValueError("Slippage must be in [0, 10000) basis points")
 
@@ -165,10 +179,12 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     sessions = market.sessions(start, end)
     if not sessions:
         raise ValueError("No trading sessions")
+    decide = precision()(decide)
+    session_set = set(sessions)
     account = Portfolio(cash, fee_rate)
     initial = peak = previous = account.cash
     days, trades, rejected = [], [], []
-    first_held, applied = {}, {}
+    first_held, applied, withdrawn = {}, {}, set()
     # Only precommitted orders can fill before the first close.
     targets = validated({} if initial_targets is None else initial_targets)
     for day in sessions:
@@ -244,15 +260,24 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
         if first_held:
             final = day == sessions[-1]
             changes, pending = _confirmed_changes(market, first_held, days, applied, final)
+            withdrawn.update((s, ex) for s, ex in pending if ex in applied.get(s, {}))
+            # A vanished notice may become relevant on a later replay if an
+            # earlier confirmation restores shares. Retain the dispute.
+            pending.update(withdrawn)
+            for symbol, factors in changes.items():
+                if not factors.keys() <= session_set:
+                    raise ValueError(f"Non-session share change for {symbol}")
             if changes != applied:
-                account, days, peak = _replay(market, days, trades, initial, fee_rate, changes)
+                account, days, peak = _replay(market, days, trades, initial, fee_rate, changes, withdrawn)
                 applied = changes
             # A sale at the ex-date open still leaves an entitlement. An exit
             # before that date does not. Test the replayed prior close because
             # an earlier confirmed split may have restored a hidden position.
-            for ticker, ex in pending:
+            for ticker, ex in sorted(pending):
+                if ex not in session_set:
+                    raise ValueError(f"Non-session share change for {ticker} on {ex}")
                 prior = days[bisect_left(sessions, ex) - 1]
-                if ticker in prior.positions and (final or ticker in overnight):
+                if ticker in prior.positions and (final or ticker in overnight or (ticker, ex) in withdrawn):
                     raise PendingAdjustment(f"Unconfirmed share change for {ticker} on {ex}")
         previous = days[-1].equity
         peak = max(peak, previous)

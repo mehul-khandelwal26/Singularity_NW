@@ -3,22 +3,26 @@ import csv
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime
-from decimal import Decimal as D
+from decimal import Context, Decimal as D, localcontext
 from fractions import Fraction
+from io import StringIO
 from statistics import mean
 
-from data import actions, dataset, portfolio_events, security_history
+from data import actions, dataset, hybrid, portfolio_events, security_history
 from data.portfolio_terms import SCHEMES
+from data.snapshot import publication, verified
 from . import bse
 from .hold import write_table
-from .portfolio import amount
+from .portfolio import amount, precision
 
 # See SETTLEMENTS.md. These are economic estimates, never broker confirmations.
-TATA = {"plantation_transfer": D("52.395") * 22, "coffee_merger": D("20.812") * 55}
-NETWORK = D("18985671") / 254110
+with localcontext(Context(prec=28)):
+    TATA = {"plantation_transfer": D("52.395") * 22, "coffee_merger": D("20.812") * 55}
+    NETWORK = D("18985671") / 254110
 ZERO = D(0)
 
 
+@precision()
 def fraction_rate(origin, leg, day, bars):
     """Freeze a fractional receivable only once the relevant period has passed."""
     if origin == "TATACOFFEE" and day >= date(2024, 3, 13):
@@ -41,12 +45,11 @@ def supplementary_income(events):
         for ticker, kind, value, _ in items:
             if ticker == "LTI" and kind == "dividend":
                 payouts[day]["LTI"] = payouts[day].get("LTI", ZERO) + value
-    if dataset.digest(actions.NSE) != actions.NSE_SHA256:
-        raise ValueError("Unverified NSE dividend input")
+    data = verified(actions.NSE, 836111, actions.NSE_SHA256)
     names = {leg.ticker for scheme in SCHEMES if scheme.origin in
              ("RELIANCE", "TATACOFFEE", "TV18BRDCST", "TATAMOTORS", "VEDL")
              for leg in scheme.legs}
-    with actions.NSE.open(encoding="utf-8-sig", newline="") as stream:
+    with StringIO(data.decode("utf-8-sig"), newline="") as stream:
         for row in csv.DictReader(stream):
             ticker = row["SYMBOL"]
             if ticker not in names:
@@ -60,6 +63,17 @@ def supplementary_income(events):
                 raise ValueError(f"Review recipient notice for {ticker} on {day}")
             payouts[day][ticker] = amount(match[1])
     return payouts
+
+
+def supporting_prices():
+    """Bind live supplier manifests to the versions recorded during cleaning."""
+    _, _, _, audit = dataset.sources()
+    pins = dataset.read_json(audit / "corporate_actions_summary.json")
+    days = hybrid.extension_days(portfolio_events.END)
+    archives = hybrid.extension_archives(actions.RAW, days)
+    if {str(d): digest for d, (_, digest) in archives.items()} != pins["nse_archive_sha256"]:
+        raise ValueError("Supporting NSE archives differ from the audited publication")
+    return portfolio_events.market_rows(archives=archives, price_hashes=pins["price_sha256"])
 
 
 def get_legs(claims):
@@ -83,6 +97,7 @@ def get_legs(claims):
     return result
 
 
+@precision()
 def value_claims(days, legs, markets, payouts, folder):
     """Mark whole claims by ISIN. Treat an unlisted distribution as one bundle."""
     daily = defaultdict(lambda: [ZERO, ZERO, ZERO, ZERO])
@@ -160,12 +175,14 @@ def mark_origin(row, day, previous, other):
     return price, source, day
 
 
+@precision()
+@publication()
 def resolve(folder, events, initial):
     """Overlay marks on the strict audit. Keep its blanks for reconciliation."""
     strict = actions.read(folder / "equity.csv")
     days = [date.fromisoformat(r["date"]) for r in strict]
     legs = get_legs(actions.read(folder / "claims.csv"))
-    values = value_claims(days, legs, portfolio_events.market_rows(),
+    values = value_claims(days, legs, supporting_prices(),
                           supplementary_income(events), folder)
     other = bse.prices()
     previous, counts = {}, Counter()

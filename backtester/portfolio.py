@@ -1,12 +1,36 @@
 """Cash account with whole shares and average-cost accounting."""
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
+from fractions import Fraction
+from functools import wraps
 from types import MappingProxyType
 
 
+def precision(digits=28, *, exact=False):
+    """Isolate financial arithmetic from ambient precision, rounding and traps."""
+    def decorate(fn):
+        @wraps(fn)
+        def call(*args, **kwargs):
+            with localcontext(Context(prec=digits)) as ctx:
+                ctx.traps[Inexact] = exact
+                return fn(*args, **kwargs)
+        return call
+    return decorate
+
+
+def number_of(value):
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError("Invalid decimal") from exc
+    if not number.is_finite() or number.as_tuple().exponent < -40 or number.adjusted() > 40:
+        raise ValueError("Amount outside supported precision")
+    return number
+
+
 def amount(value):
-    number = Decimal(str(value))
-    if not number.is_finite() or number <= 0:
+    number = number_of(value)
+    if number <= 0:
         raise ValueError("Expected a positive finite amount")
     return number
 
@@ -20,8 +44,8 @@ class Position:
 class Portfolio:
     def __init__(self, cash, fee_rate="0.001"):
         self.cash = amount(cash)
-        self.fee_rate = Decimal(str(fee_rate))
-        if not self.fee_rate.is_finite() or not 0 <= self.fee_rate < 1:
+        self.fee_rate = number_of(fee_rate)
+        if not 0 <= self.fee_rate < 1:
             raise ValueError("Fee rate must be in [0, 1)")
         self.fees = Decimal(0)
         self.realized = Decimal(0)
@@ -34,14 +58,18 @@ class Portfolio:
     def quantity(self, ticker):
         return self._positions[ticker].shares if ticker in self._positions else 0
 
+    @precision(128, exact=True)
     def change_units(self, ticker, factor):
         """Change share units without selling or changing aggregate cost."""
         old = self._positions[ticker]
+        if type(factor) not in (int, Fraction, Decimal):
+            raise ValueError("Invalid share factor")
         units = old.shares * factor
-        if units <= 0 or int(units) != units:
+        if not 0 < units <= 10**18 or int(units) != units:
             raise ValueError("Fractional or invalid share change requires review")
         self._positions[ticker] = Position(int(units), old.cost)
 
+    @precision(128, exact=True)
     def trade(self, ticker, shares, price):
         """Positive shares buy, negative shares sell. Reject before changing state."""
         if not isinstance(ticker, str) or not ticker.strip():
@@ -52,25 +80,32 @@ class Portfolio:
         remaining = previous.shares + shares
         if remaining < 0:
             raise ValueError("Insufficient shares")
+        if abs(shares) > 10**18 or remaining > 10**18:
+            raise ValueError("Unsupported share quantity")
         value = amount(price) * shares
         fee = abs(value) * self.fee_rate
         cash = self.cash - value - fee
         if cash < 0:
             raise ValueError("Insufficient cash including fees")
-        if shares > 0:
-            cost = previous.cost + value + fee
-        else:
-            sold_cost = previous.cost * (-shares) / previous.shares
-            cost = previous.cost - sold_cost
-            self.realized += -value - fee - sold_cost
+        fees = self.fees + fee
+        # Only proportional basis allocation can be recurring. Release the
+        # entire remaining cost on exit, including any allocation residual.
+        with localcontext() as ctx:
+            ctx.traps[Inexact] = False
+            if shares > 0:
+                cost = previous.cost + value + fee
+            else:
+                cost = previous.cost * remaining / previous.shares
+                self.realized += -value - fee - (previous.cost - cost)
         if remaining:
             self._positions[ticker] = Position(remaining, cost)
         else:
             del self._positions[ticker]
         self.cash = cash
-        self.fees += fee
+        self.fees = fees
         return fee
 
+    @precision(128, exact=True)
     def equity(self, closes):
         total = self.cash
         for ticker, position in self._positions.items():

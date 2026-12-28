@@ -95,22 +95,63 @@ Run from the repository root with the verified local pipeline export.
 For a fresh setup, first prepare the [BSE valuation inputs](SETTLEMENTS.md#local-inputs).
 
 ```powershell
-.\.venv\Scripts\python.exe -m backtester.study
-.\.venv\Scripts\python.exe -m backtester.verify
+$out = "build/study-" + [guid]::NewGuid()
+.\.venv\Scripts\python.exe -m backtester.study --output $out
+.\.venv\Scripts\python.exe -m backtester.verify --output $out
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m backtester.tests.historical_audit $out
 ```
 
-Open `build/study/summary.json` for the numbers and `build/study/equity.svg`
-for the comparison chart. Both commands accept `--output build/study-repeat`
-to keep a second copy. The verifier replays equal-size intraday orders in
-alphabetical order using exported signals, raw EQ prices, dated schedules
-and session status. It checks every rejection against opening buying power
-after previous reservations, slippage, fees and the round-trip volume limit.
-It checks each session against the trading calendar, including idle sessions,
-and recomputes daily profit, returns, drawdown and summary statistics.
-For the overnight basket it derives units and dividend income from the source
-catalogue, checks the event journal, and reconciles prices and claim amounts
-against the local inputs. Unit tests check signal calculations separately.
+Use a fresh output directory. Generation refuses a nonempty directory.
+The last command requires the full local publication. It changes temporary
+copies to test coordinated errors and leaves the original study alone.
+
+### Study format v1
+
+[The inventory](schema.py) requires nine directories and 51 files. The root
+contains signals.csv, summary.json with integer schema version 1, and
+equity.svg. The study draws the SVG. Verification reads the files and compares
+the chart with the validated balances. A failed check writes no replacement.
+Older unversioned studies remain historical evidence. Generate a fresh study
+before using this verifier.
+
+Each of five intraday scenarios and overnight_infy includes trades, rejections,
+equity and periods. INFY also includes income. Each of three baskets includes
+entries, marks, events, claims, gaps and strict equity. The full basket adds
+modeled equity, daily and final claim marks, successor income and gap marks.
+Even a zero-row ledger needs its header. Extra paths and fields fail validation.
+JSON counts are integers. Monetary results and ratios use decimal strings,
+with explicit null for undefined results.
+
+The [verifier](verify.py) compares every raw EQ export row with the cleaned
+publication. It reconstructs prior-close targets from the exchange calendar,
+raw prices, schedule, disclosures, confirmation windows and distributions.
+It compares rational prices on the published 18-place basis and uses the
+result for both the rule and the all-eligible baseline. It reconstructs the
+opening budget, volume limits, fills, income and daily ledgers before checking
+metrics and continuous period balances. The INFY rule has only two position
+sizes, zero and five. Entry cost includes fees and is released on full exit.
+The basket checks derive holdings and claims from prior units and source terms.
+The [developer report](DEVELOPER_REVIEW.md) describes shared inputs and limitations.
+
+### Precision and dates
+
+Ledger operations use a local 128-digit Decimal context. A rounded cash,
+fee or equity operation that loses value raises an error. Average-cost
+allocation can recur. It uses 128 digits and releases the remaining basis on
+full exit. Inputs allow at most 40 decimal places and an adjusted exponent
+through 40. Trades and positions are limited to 10^18 shares. Intermediate
+values must also fit. Ratios, callbacks and historical valuation statistics
+use a separate 28-digit context. Display rounding never changes buying power.
+
+The exchange calendar determines valid sessions, including special weekends.
+An in-range trading ex-date or normalized portfolio boundary on a closed
+day is a data error. Legal effective dates, record dates and announcements
+are separate evidence. A date-only announcement is usable after its date.
+A split also needs confirmation. An unresolved exposed dispute stops replay
+before the ex-date fills. An exit at an earlier session removes the entitlement.
+A later correction can restore exposure, so disputes remain under review
+when recorded fills are replayed.
 
 ### Decisions and execution
 

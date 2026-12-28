@@ -5,6 +5,16 @@ Codex ran these checks on 28 December 2026 using Windows, Python 3.13.5
 and local changes based on `ce15127`. The reviewer maintains the
 [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
+## Follow-up to the audit of 41a9e3c
+
+See the [developer retest](DEVELOPER_REVIEW.md).
+The nine findings affected verification, alternate feeds, exposed disputes,
+numeric limits and lab configuration. No historical trading result changed.
+The v1 verifier requires the complete study, including periods, INFY, both
+small baskets, claim inventories, gap sources and the chart. New tests include
+[offline cases](tests/test_audit.py) and [historical attacks](tests/historical_audit.py).
+The previous runs below are retained for comparison.
+
 ## Extended review of PR #3
 
 Both runs of `python -B -m pytest -p no:cacheprovider -q` passed all 654 tests,

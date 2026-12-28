@@ -7,16 +7,19 @@ from pathlib import Path
 from data.bhavcopy.calendar import FIRST
 from data.cleaning import END, EVALUATION
 from data.market import load
+from data.snapshot import publication
 from data.share_basis import PendingAdjustment
 from .engine import simulate
-from .hold import catalogue, hold, write_table
+from .hold import catalogue, hold, validate_boundaries, write_table
 from .overnight import resolve
-from .report import export, summarize
+from .portfolio import precision
+from .report import chart, export, summarize
 
 CASH = 1000000
 SHARES = 5
 
 
+@precision(60)
 def signal(market, ticker, window):
     """None means no usable three-close window. Zero is a valid flat target."""
     day = window[-1]
@@ -74,8 +77,10 @@ def periods(result):
             previous = rows[-1].equity
 
 
+@precision()
 def dividend_report(result, events, folder):
     """Gross accrual on overnight units. Never add it to strategy buying power."""
+    validate_boundaries(events, [d.day for d in result.days])
     total = Decimal(0)
     rows = []
     previous = {}
@@ -93,7 +98,10 @@ def dividend_report(result, events, folder):
     return {"dividends": total, "gross_final": rows[-1][-1]}
 
 
+@precision()
 def run(market, folder):
+    if folder.exists() and any(folder.iterdir()):
+        raise ValueError(f"Choose an empty study folder: {folder}")
     symbols = tuple(sorted(market.universe))
     sessions = market.sessions(EVALUATION, END)
     orders = decisions(market, symbols, EVALUATION, END)
@@ -101,7 +109,7 @@ def run(market, folder):
     write_table(folder / "signals.csv", "decision_date execution_date ticker target",
                 ((day, fill, s, row[s]) for (day, row), fill in zip(orders.items(), sessions, strict=True)
                  for s in symbols))
-    report = dict(first=sessions[0], last=sessions[-1], sessions=len(sessions),
+    report = dict(schema=1, first=sessions[0], last=sessions[-1], sessions=len(sessions),
                   symbols=len(symbols), cash=CASH, shares=SHARES,
                   unavailable=sum(v is None for row in orders.values() for v in row.values()))
     events = catalogue()
@@ -137,6 +145,7 @@ def run(market, folder):
     report["overnight_all"] = resolve(folder / "hold_all", events, CASH)
     (folder / "summary.json").write_text(json.dumps(report, default=str, indent=2) + "\n",
                                          encoding="utf8")
+    chart(folder)
     return report
 
 
@@ -144,4 +153,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("build/study"))
     args = parser.parse_args()
-    print(json.dumps(run(load(), args.output), default=str, indent=2))
+    with publication():
+        print(json.dumps(run(load(), args.output), default=str, indent=2))

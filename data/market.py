@@ -1,8 +1,8 @@
 """Session queries over one verified offline publication."""
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from datetime import date
 
-from . import actions, adjustments, dataset, portfolio_events, tejhq, universe
+from . import actions, adjustments, dataset, portfolio_events, snapshot, tejhq, universe
 from .bhavcopy.calendar import FIRST
 from .share_basis import ShareBasis
 
@@ -13,16 +13,35 @@ class Market:
     def __init__(self, members, days, bars, grid, events, schemes):
         self._keys = {ticker: key for key, ticker in members.items()}
         self._days = tuple(days)
+        if not members or len(self._keys) != len(members) or any(
+                not isinstance(x, str) or not x.strip() for x in (*members, *self._keys)):
+            raise ValueError("Expected distinct securities and frozen tickers")
+        sessions = set(self._days)
+        if (not sessions or any(type(d) is not date for d in sessions)
+                or self._days != tuple(sorted(sessions))):
+            raise ValueError("Expected distinct ordered sessions")
+        events = tuple(dict(e) for e in events)
         self._grid = grid
+        self._sessions = sessions
         self._raw = {}
         for bar in bars:
             # Whitelist original fields. Never expose final factors, aliases,
             # retrospective reviews or future action references in a signal.
             row = {name: bar[name] for name in tejhq.COLUMNS}
             row["security_id"] = bar["security_id"]
-            self._raw[row["security_id"], row["date"]] = row
+            key = row["security_id"], row["date"]
+            if key in self._raw:
+                raise ValueError(f"Duplicate observation {key}")
+            if key[0] not in members or key[1] not in sessions or key not in grid:
+                raise ValueError(f"Unexpected observation {key}")
+            cell = grid[key]
+            if (not cell.get("observed", True) or row["series"] not in ("EQ", "BE")
+                    or any(not row[k] or row[k] != cell.get(k, row[k])
+                           for k in ("symbol", "isin", "series"))):
+                raise ValueError(f"Inconsistent observation {key}")
+            self._raw[key] = row
         flags = adjustments.economic_flags(events, schemes, self._keys)
-        self._book = ShareBasis(self._raw.values(), events, days[-1], flags, members)
+        self._book = ShareBasis(self._raw.values(), events, self._days[-1], flags, members, sessions=self._days)
         self._changes = [event for event in events
                          if event["eligible"] == "True" or event.get("conflict_from")]
 
@@ -33,7 +52,7 @@ class Market:
     def sessions(self, start, end):
         if type(start) is not date or type(end) is not date or not FIRST <= start <= end <= self._days[-1]:
             raise ValueError(f"Expected dates within {FIRST} to {self._days[-1]}")
-        return tuple(day for day in self._days if start <= day <= end)
+        return self._days[bisect_left(self._days, start):bisect_right(self._days, end)]
 
     def _session(self, ticker, day):
         if ticker not in self._keys:
@@ -41,7 +60,7 @@ class Market:
         if type(day) is not date or not FIRST <= day <= self._days[-1]:
             raise ValueError("Outside provider coverage")
         key = self._keys[ticker]
-        if (key, day) not in self._grid:
+        if day not in self._sessions or (key, day) not in self._grid:
             raise ValueError(f"No exchange session on {day}")
         return key
 
@@ -115,6 +134,7 @@ class Market:
         return result
 
 
+@snapshot.publication()
 def load():
     folder, pointer, summary, audit = dataset.sources()
     snapshot = dataset.EXPORTS / folder.name

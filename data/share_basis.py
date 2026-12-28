@@ -77,7 +77,7 @@ def adjusted_price(value, factor):
 class ShareBasis:
     """One schedule per stable ID. No implicit latest basis for simulations."""
 
-    def __init__(self, rows, events, cutoff, boundaries, securities=()):
+    def __init__(self, rows, events, cutoff, boundaries, securities=(), *, sessions=None):
         self.cutoff = cutoff
         self._boundaries = boundaries
         self._rows = defaultdict(list)
@@ -97,10 +97,14 @@ class ShareBasis:
             if row["date"] > cutoff or (bars and bars[-1]["date"] >= row["date"]):
                 raise ValueError("Duplicate, unordered or out-of-range observation")
             bars.append(row.copy())
+        calendar = set(sessions) if sessions else None
         for event in sorted(events, key=lambda e: e["ex_date"]):
             day = date.fromisoformat(event["ex_date"])
             if day > cutoff:
                 continue
+            if (calendar and day >= sessions[0] and day not in calendar
+                    and event["category"] in AUTOMATIC | {"dividend", "demerger"}):
+                raise ValueError(f"Non-session exchange ex-date {day}")
             key = event["security_id"]
             visible = visible_from(day, event.get("announcement"))
             conflict = event.get("conflict_from")

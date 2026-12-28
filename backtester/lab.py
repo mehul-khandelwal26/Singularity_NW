@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .portfolio import Portfolio, amount
+from .portfolio import Portfolio, amount, precision
 
 PRACTICE = Path(__file__).with_name("practice")
 
@@ -29,11 +29,13 @@ def read_prices(path):
     return rows
 
 
+@precision()
 def exercise(path, *, cash=1000, shares=5, buy=2, sell=5, fee_rate="0.001"):
-    if not 1 <= buy < sell <= 5 or shares <= 0:
+    if (any(type(n) is not int for n in (buy, sell, shares))
+            or not 1 <= buy < sell <= 5 or shares <= 0):
         raise ValueError("Expected positive shares and 1 <= buy < sell <= 5")
-    prices = read_prices(path)
     account = Portfolio(cash, fee_rate)
+    prices = read_prices(path)
     lines = []
     previous = None
     for i, (day, opening, close) in enumerate(prices, 1):
@@ -50,6 +52,7 @@ def exercise(path, *, cash=1000, shares=5, buy=2, sell=5, fee_rate="0.001"):
     return "\n".join(lines) + "\n"
 
 
+@precision()
 def real_lab(market, ticker, start, end, folder):
     dates = market.sessions(start, end)
     if len(dates) != 5:

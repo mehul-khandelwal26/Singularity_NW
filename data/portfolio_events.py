@@ -1,6 +1,7 @@
 """Offline portfolio event catalogue and dated, limited simulation queries."""
 import hashlib
 import json
+from io import BytesIO
 from collections import Counter, defaultdict
 from dataclasses import asdict
 from datetime import date, timedelta
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from . import actions, adjustments, security_history, tejhq
+from . import actions, adjustments, security_history, snapshot, tejhq
 from .bhavcopy.calendar import FIRST, calendar
 from .entitlements import applicable, ratio_of, validate
 from .portfolio_terms import CALL, SCHEMES
@@ -145,7 +146,8 @@ def verify_links(events, schemes, factors):
 def successor_rights(event):
     path = actions.source.ROOT / ("actions/nse_" + event.ex[:4] + ".parquet")
     matches = []
-    for number, row in enumerate(pq.read_table(path).to_pylist(), 1):
+    data = snapshot.verified(path, *actions.source.FILES[f"actions/{path.name}"])
+    for number, row in enumerate(pq.read_table(BytesIO(data)).to_pylist(), 1):
         if row["isin"] == event.isin and str(row["ex_date"]) == event.ex and row["type"] == "rights":
             if (str(row["record_date"]) != event.record
                     or Fraction(row["ratio_num"], row["ratio_den"]) != ratio_of(event.legs[0])):
@@ -156,7 +158,7 @@ def successor_rights(event):
     return matches[0]
 
 
-def market_rows():
+def market_rows(*, archives=None, price_hashes=None):
     symbols = set()
     ids = set()
     for event in SCHEMES:
@@ -169,7 +171,7 @@ def market_rows():
             symbols.add(event.rights.ticker)
             ids.add(event.rights.isin)
     markets = defaultdict(dict)
-    for row in security_history.observations(symbols, ids, END):
+    for row in security_history.observations(symbols, ids, END, archives=archives, price_hashes=price_hashes):
         if row["symbol"] in symbols and row["isin"] not in ids:
             raise ValueError("Unexpected supporting identifier")
         if row["isin"] not in ids:

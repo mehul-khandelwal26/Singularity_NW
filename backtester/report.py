@@ -3,7 +3,10 @@ import csv
 from decimal import Decimal
 from statistics import mean, stdev
 
+from .portfolio import precision
 
+
+@precision()
 def summarize(result):
     days = result.days
     returns = [row.daily_return for row in days]
@@ -56,7 +59,7 @@ def export(result, folder):
             writer.writerow([order.day, order.ticker, order.shares, order.reason])
 
 
-def chart(folder):
+def chart_text(series):
     """Draw comparable, daily account values from an audited study."""
     lines = [
         ("no_fee", "No fees", "#00776c"),
@@ -75,8 +78,7 @@ def chart(folder):
         svg.append(f'<path d="M90 {y}H955" stroke="#d6dce5"/>')
         svg.append(f'<text x="80" y="{y+5}" text-anchor="end">{i*200000:,}</text>')
     for index, (name, label, color) in enumerate(lines):
-        with (folder / name / "equity.csv").open(encoding="utf8") as stream:
-            rows = list(csv.DictReader(stream))
+        rows = series[name]
         points = []
         for i, row in enumerate(rows):
             x = 90 + 865 * i / (len(rows)-1)
@@ -89,4 +91,12 @@ def chart(folder):
         svg.append(f'<text x="{90+index*173}" y="515" fill="{color}" '
                    f'font-weight="bold">{label}</text>')
     svg.append('</g></svg>')
-    (folder / "equity.svg").write_text("\n".join(svg), encoding="utf8")
+    return "\n".join(svg)
+
+
+def chart(folder):
+    series = {}
+    for name in ("no_fee", "intraday", "slippage_5bps", "intraday_baseline", "double_fee"):
+        with (folder / name / "equity.csv").open(encoding="utf8") as stream:
+            series[name] = list(csv.DictReader(stream))
+    (folder / "equity.svg").write_text(chart_text(series), encoding="utf8")

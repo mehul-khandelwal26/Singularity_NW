@@ -4,11 +4,13 @@ import hashlib
 import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from io import BytesIO, StringIO
 
 import pyarrow.parquet as pq
 import requests
 
 from data.action_sources import verify
+from data.snapshot import verified
 from data.tejhq import ROOT
 
 REVISION = "8fe79fc663f3a195573417f6c3cd66fe5e1795fb"
@@ -52,8 +54,8 @@ def prices():
         path = FOLDER / f"bse_{year}.parquet"
         if not path.exists():
             raise FileNotFoundError("Run python -m backtester.bse before the study")
-        verify(path, size, digest)
-        rows = pq.read_table(path, filters=[("isin", "=", "INE285B01017")])
+        data = verified(path, size, digest)
+        rows = pq.read_table(BytesIO(data), filters=[("isin", "=", "INE285B01017")])
         for row in rows.to_pylist():
             day = row["date"]
             if day.year != year or row["symbol"] != "SPICEJET" or day in result:
@@ -63,10 +65,9 @@ def prices():
     tail = FOLDER.parent / "500285.csv"
     if not tail.exists():
         raise FileNotFoundError("Missing local 500285.csv. See backtester/SETTLEMENTS.md")
-    if hashlib.sha256(tail.read_bytes()).hexdigest() != (
-            "42f93833924d0a83736d2683a8d97ad35bbf9f3d4f9f2b76e416e6b8347f89e5"):
-        raise ValueError("Unexpected SpiceJet extension")
-    with tail.open(encoding="utf8") as stream:
+    data = verified(tail, 540,
+            "42f93833924d0a83736d2683a8d97ad35bbf9f3d4f9f2b76e416e6b8347f89e5")
+    with StringIO(data.decode("utf8"), newline="") as stream:
         for row in csv.DictReader(stream):
             day = date.fromisoformat(row["date"])
             if day in result:

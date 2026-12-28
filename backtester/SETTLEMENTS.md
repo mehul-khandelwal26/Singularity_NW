@@ -81,6 +81,21 @@ from 9 December 2026 after [trading was suspended](https://www.moneycontrol.com/
 The resulting INR 40.05 may be unrealizable. Each affected date, source,
 price date and amount appears in `gap_marks.csv`.
 
+## Verification and input integrity
+
+The verifier compares the origin, event, leg, units, canonical fraction,
+method and ISIN against each entitlement. Before listing, the single group
+estimate has blank ISIN and fraction fields. On listing it is replaced by
+the individual legs. The ending inventory must match the final marks.
+The verifier independently prices fractions and checks carried quote dates,
+source counts, stale amounts and the modeled valuation label.
+
+The NSE dividend export, BSE Parquet files and 540-byte extension are
+parsed from the bytes checked against size and SHA-256. Supporting NSE
+history must also match the annual and archive hashes in the publication.
+Integrity checks establish input identity. They cannot authenticate a
+broker payment or establish realizability of a stale quote.
+
 ## Local inputs
 
 Keep market data under the ignored `data/raw/` tree, subject to
