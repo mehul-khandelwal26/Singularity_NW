@@ -106,9 +106,9 @@ exercise and call cash flows remain flagged for portfolio review.
 ## PR #3 · Daily portfolio backtester · 28 December 2026
 
 **Changes needed.** [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3)
-now passes the rejection and volume checks. The final report accounts for
-the split, but the strategy still sees the wrong holdings after confirmation.
-Independent sign-off is pending.
+passes the cash rejection and volume checks (2 and 3). Five findings
+remain open. They affect split handling (1 and 4), same-day dividends (5)
+and report verification (6 and 7). Independent sign-off is pending.
 
 - Developer - Arush Agrawal
 - Reviewer - Mehul Khandelwal (`mehul-khandelwal26`), with Codex assistance
@@ -118,6 +118,14 @@ Independent sign-off is pending.
   pyarrow 27.0.0 in the project `.venv`.
 - Inputs - Synthetic test cases and the local NSE export for 60 stocks.
   The evaluation ran from 20 December 2021 through 18 December 2026.
+
+### Extended review at [`4eb8de2`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/4eb8de26f8fcd11fa65eec3a4695e90c5ad875b4) on 28 December 2026
+
+All 627 tests passed with `python -B -m pytest -q -p no:cacheprovider`.
+Five additional checks reproduced the open findings below. Finding 4 used
+the local NSE export. The other four used synthetic inputs or deliberately
+altered reports. The verifier tests show which errors can go undetected.
+They do not establish that the published study figures were wrong.
 
 ### Retest at `a73ddb6`
 
@@ -166,8 +174,7 @@ dividends. The intraday positions closed each day.
 
 ### Findings and retest results
 
-Each case starts with the synthetic test that failed at `a0f11ad` and
-ends with the result at `a73ddb6`.
+Findings 1 to 3 cover the original review. Findings 4 to 7 came from the extended review.
 
 #### 1. A late split notice left five shares unaccounted for
 
@@ -216,6 +223,11 @@ check that the strategy sees the corrected position from confirmation
 onward, without changing earlier decisions or fills. A target of five
 should trigger no purchase. A target of zero should sell the remaining five.
 
+**Still open at `4eb8de2`.** Both targets reproduced the problem.
+A target of five left ten shares. A target of zero triggered no sale
+and left five shares in the reconciled account. The callback saw no
+shares on 5 January even though the market had confirmed the split.
+
 #### 2. The verifier accepted an incorrect insufficient-cash rejection
 
 The test supplied the [verifier](backtester/verify.py) with a rejected
@@ -255,6 +267,62 @@ Daily volume alone cannot confirm liquidity at the open or close.
 at daily volumes of 0, 1, 5 and 9 and accepted it at 10. A volume rejection
 did not free up funds for another order at the same open. The lowest
 daily EQ volume in the evaluation period was 3,147 shares.
+
+#### 4. A later corporate action stopped a simulation after a full exit
+
+Each run started with INR 100,000, bought five shares at the first open
+and sold all five at the next open. There were no further orders.
+Both runs finished with zero shares through the session before the
+action. Extending only the end date to the ex-date raised `PendingAdjustment`.
+
+| Stock | Bought | Sold | Last successful close | Cash after exit (INR) | First failing close |
+| --- | --- | --- | --- | ---: | --- |
+| JUBLFOOD | 12 Apr 2022 | 13 Apr 2022 | 18 Apr 2022 | 99,797.425 | 19 Apr 2022, split |
+| RELIANCE | 23 Oct 2024 | 24 Oct 2024 | 25 Oct 2024 | 99,951.02225 | 28 Oct 2024, bonus |
+
+The [engine](backtester/engine.py) requests adjusted history from the first
+holding through the final close. Check exposure at each action boundary.
+Both runs should retain the cash shown above. Keep checking late notices
+for actions that took effect while shares were held, as in finding 1.
+
+#### 5. Reordering same-day events changed dividend income
+
+A synthetic basket held five shares at INR 100 before a 2-for-1 split
+and a dividend of INR 3 per pre-split share. Starting equity was INR 1,000,
+fees were zero and the post-split close was INR 50.
+
+| Event order | Ending shares | Dividend (INR) | Ending equity (INR) |
+| --- | ---: | ---: | ---: |
+| Dividend then split | 10 | 15 | 1,015 |
+| Split then dividend | 10 | 30 | 1,030 |
+
+The [basket calculation](backtester/hold.py) used the share count left by
+the previous row. Apply the documented entitlement basis regardless of input
+order. If the basis is unclear, flag it for review. No dividend coincided
+with a split or bonus for the same stock in the evaluation catalogue.
+
+#### 6. The overnight verifier accepted a dividend that created shares
+
+In a two-session test, five shares at INR 100 earned a cash dividend of
+INR 15. The [verifier](backtester/verify.py) accepted the correct ending
+equity of INR 1,014.50. It also accepted INR 50,514.50 after the dividend
+row changed the share count from five to 500 and the marks and totals
+were updated to match. The price inputs stayed the same.
+
+Recompute share changes and income from the source terms before comparing
+them with the event report. A cash dividend alone must leave units unchanged.
+
+#### 7. Invalid dates and performance figures passed intraday verification
+
+Starting from a valid five-session export, each test changed one field
+on a day with no trades and restored the original before the next test.
+The verifier accepted `2024-01-02x` in place of 3 January, realized P&L of
+INR 123,456, a daily return of 9,900% and drawdown of 9,900%. It correctly
+rejected an incorrect cash balance on the same row.
+
+Compare the full date sequence with the trading calendar. Recalculate
+P&L, daily returns and drawdown from fills and balances so each altered
+report fails on the affected session.
 
 ### Overnight valuation and remaining checks
 
