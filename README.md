@@ -22,8 +22,11 @@ Midcap 150 and Smallcap 250 contributes 20 stocks.
   [market interface](data/README.md#query-a-session) supplies raw rows,
   dated adjustments, trading restrictions and indicator readiness.
 
-Position accounting, valuation, trading decisions, execution and the
-backtester remain future work. The price export contains no simulated trades.
+The [Python backtester](backtester/README.md) runs the Week 1 exercises,
+tracks cash and positions, and compares trading costs across the 60 stocks.
+See the [validation record](backtester/VALIDATION.md) for the results and
+the limitations on valuing corporate actions. Simulated trades stay separate
+from the price export.
 
 The target period is 19 December 2020 through 18 December 2026. The first
 year provides indicator history before evaluation starts on
