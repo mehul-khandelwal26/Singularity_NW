@@ -1,9 +1,11 @@
-# Week 1 portfolio exercise
+# Backtester findings
 
-Codex ran these development checks on 28 December 2026 on Windows,
-using the project virtual environment and local changes based on `e190100`.
-The independent validator should record their name, date, tested commit
-and results here after reviewing the implementation.
+Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
+Codex ran these checks on 28 December 2026 using Windows, Python 3.13.5
+and local changes based on `e190100`. The [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026)
+covers the review and open issues.
+
+## Week 1 portfolio exercise
 
 Run `python -m pytest -q backtester/tests` from the repository root.
 Tests use temporary copies of the practice data.
@@ -17,7 +19,7 @@ Tests use temporary copies of the practice data.
 | D. Zero close | Rejected the bad price on 7 January 2026. |
 | E. Duplicate day | Rejected duplicate dates. Also rejected unordered and short inputs. |
 
-## RELIANCE, 14–18 December 2026
+### RELIANCE, 14–18 December 2026
 
 The [real-data command](README.md#week-1-guide-01) bought ten shares at
 INR 1,285.50 on 14 December and sold at INR 1,241.10 on 17 December.
@@ -28,25 +30,26 @@ The largest close-to-close move was −2.44% on 16 December. The account
 lost INR 310 that day because ten shares fell from INR 1,271 to INR 1,240.
 The simulation assumes full fills at each open with zero slippage.
 
-## Multi-year checks on 28 December 2026
+## Multi-year study
 
-Codex ran Python 3.13.5 in the Windows project environment on
-`backtester/portfolio` with local changes based on `e190100`.
 Run the [study and verification commands](README.md#reproduce-the-multi-year-study)
 and repeat both with `--output build/study-repeat`.
 
 - All 614 tests passed, including 556 pipeline and 58 backtester tests.
-  Root discovery initially found old copies under data/processed. pytest.ini
+  Root discovery initially found old copies under `data/processed`. `pytest.ini`
   now excludes that generated directory. A missing adjustment factor in
   the synthetic dividend fixture was corrected before the final run.
 - The two final reports matched byte for byte across 51 files. Both
   contained 74,460 stock-session decisions over 1,241 trading sessions,
   including 3,464 unavailable signals. The separate verifier reconciled
-  362,156 fills against data/prices.csv per run across five intraday cases.
-- The standard case traded all 60 names. Of 349 rejected orders, 345
-  lacked funds, two lacked a bar, one was non-EQ and one was restricted.
-  The account paid INR 536,704.99 in fees and had a 76.50% maximum drawdown.
-  Win rate was 39.09% over 35,108 completed trades.
+  362,156 fills against `data/prices.csv` per run across five intraday cases.
+
+### Intraday results
+
+The standard case traded all 60 names. Of 349 rejected orders, 345
+lacked funds, two lacked a bar, one was non-EQ and one was restricted.
+The account paid INR 536,704.99 in fees and had a 76.50% maximum drawdown.
+Win rate was 39.09% over 35,108 completed trades.
 
 | Intraday case | Final INR from 1,000,000 | Return |
 | --- | ---: | ---: |
@@ -81,6 +84,3 @@ The model ended at INR 1,207,963.64, up 20.80% with a 12.05% maximum drawdown.
 Omitting fractional proceeds and stale closing marks gives INR 1,204,393.73
 at the end. Both include gross dividends. These totals assume entitlement
 to whole shares. No broker receipts were available.
-
-These are developer checks. A teammate must independently rerun the tests
-and confirm the exercise against the submission commit.

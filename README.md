@@ -24,7 +24,7 @@ Midcap 150 and Smallcap 250 contributes 20 stocks.
 
 The [Python backtester](backtester/README.md) runs the Week 1 exercises,
 tracks cash and positions, and compares trading costs across the 60 stocks.
-See the [validation record](backtester/VALIDATION.md) for the results and
+See the [backtester findings](backtester/FINDINGS.md) for the results and
 the limitations on valuing corporate actions. Simulated trades stay separate
 from the price export.
 

@@ -139,9 +139,9 @@ selected retrospectively to exercise accounting and carries selection bias.
 
 ## Week 1 Guide 01
 
-Project owner for this exercise is Arush Agrawal. Codex assisted with
-implementation and tests. An independent teammate still needs to validate
-the exercise and sign the [lab record](VALIDATION.md).
+Arush Agrawal wrote the exercise with Codex assistance. See the
+[practice results](FINDINGS.md#week-1-portfolio-exercise) and the
+[PR #3 review](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
 ```powershell
 .\.venv\Scripts\python.exe -m backtester.lab

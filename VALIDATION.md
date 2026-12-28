@@ -102,3 +102,144 @@ exercise and call cash flows remain flagged for portfolio review.
   readiness resets on absent or BE rows. The November 2021 reports' public
   availability by 19 December 2021 remains unverified, leaving a possible
   look-ahead risk.
+
+## PR #3 · Daily portfolio backtester · 28 December 2026
+
+**Changes needed.** Independent sign-off is pending.
+All 614 tests passed and the five intraday runs
+matched the [developer results](backtester/FINDINGS.md). Three additional
+checks exposed problems with split accounting, order verification and
+trading volume. All three remain open on [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
+
+- Developer - Arush Agrawal
+- Reviewer - Mehul Khandelwal (`mehul-khandelwal26`), with Codex assistance
+- Initial review - [`a0f11ad6bd182e5948f26d091db51c49809aa08a`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a0f11ad6bd182e5948f26d091db51c49809aa08a)
+- Environment - Windows 11 build 26300, Python 3.14.3, pytest 9.2.0 and
+  pyarrow 27.0.0 in the project `.venv`.
+- Inputs - Synthetic test cases and the local NSE export for 60 stocks.
+  The evaluation ran from 20 December 2021 through 18 December 2026.
+
+### Tests and reproduction
+
+Ran `python -B -m pytest -p no:cacheprovider -q backtester/tests` and
+then `python -B -m pytest -p no:cacheprovider -q` from the repository root.
+Replayed the strategies in memory using the [study code](backtester/study.py)
+and compared the results with the developer's figures.
+
+| Check | Expected | Observed |
+| --- | --- | --- |
+| Backtester tests | 58 | 58 passed, including Guide 01 cases A–E |
+| Full suite | 614 | 556 pipeline and 58 backtester tests passed |
+| Trading sessions | 1,241 | 1,241 |
+| Decisions across 60 stocks | 74,460 | 74,460, including 3,464 unavailable signals |
+| Fills across five intraday runs | 362,156 | 362,156 |
+| Standard run | 35,108 completed trades | 70,216 fills, one buy and one sale per trade |
+| Rejected orders in the standard run | 349 | 345 for cash, two missing bars, one non-EQ and one restricted |
+| Standard fees and maximum drawdown | INR 536,704.99 and 76.50% | INR 536,704.99 and 76.50% |
+
+For the RELIANCE exercise, the exported opens were INR 1,285.50 on
+14 December 2026 and INR 1,241.10 on 17 December. Ten shares lost
+INR 444.00 before fees. Subtracting the loss and INR 25.266 in fees
+from INR 100,000 gave INR 99,530.73, matching the reported final equity.
+
+### Strategy results
+
+Each run started with INR 1,000,000. The two INFY figures include gross
+dividends. The intraday positions closed each day.
+
+| Strategy | Developer's ending equity (INR) | Review run (INR) |
+| --- | ---: | ---: |
+| Three-close rule without fees | 776,277.80 | 776,277.80 |
+| Standard fee of 0.1% per side | 236,345.01 | 236,345.01 |
+| Double fee of 0.2% per side | 26,298.04 | 26,298.04 |
+| Standard fee plus 5 bps slippage per side | 79,029.25 | 79,029.25 |
+| Buy every eligible stock at standard fees | 73,015.42 | 73,015.42 |
+| INFY Rule B | 993,953.13 | 993,953.13 |
+| INFY buy and hold | 997,541.99 | 997,541.99 |
+
+### Open findings
+
+The following cases used synthetic inputs. They show where the current
+checks fail. Their impact on the historical runs is recorded separately below.
+
+#### 1. A late split notice left five shares unaccounted for
+
+The test started with INR 1,000 and no fees. The strategy placed an order
+to exit the entire position at the next open.
+
+| Date | Event | Account balance |
+| --- | --- | --- |
+| 1 January 2024 | Bought five shares at INR 100 | INR 500 cash and five shares |
+| 2 January | A 2-for-1 split took effect. The engine sold five shares at INR 50 | INR 750 cash and no shares |
+| 3 January | Split notice dated that day | INR 750 |
+| 5 January | The market interface confirmed the split | INR 750 |
+
+**Expected.** The split doubled the holding to ten shares and halved the
+price. Selling all ten at INR 50 would leave INR 1,000. If the sale could
+not be reconciled, the report should flag the balance as unresolved.
+
+**Observed.** The [engine](backtester/engine.py) checked the split while
+the notice was still unavailable. Once the sale closed the position, it
+never revisited the missing five shares. The account showed a 25% loss
+even after confirmation. The review did not establish whether any
+historical trade crossed a late split in this way.
+
+**Retest.** Repeat the exit with a late notice. Check that the strategy
+cannot see the notice early and that the final report accounts for all
+ten shares or flags the unresolved trade.
+
+#### 2. The verifier accepted an incorrect insufficient-cash rejection
+
+The test supplied the [verifier](backtester/verify.py) with a rejected
+order for five shares at INR 100. Cash available was INR 1,000,000.
+The order cost INR 500.50 including the 0.1% fee.
+
+**Expected.** The verifier should flag the rejection because the account
+had enough cash to buy all five shares.
+
+**Observed.** The verifier accepted the rejection. It checked the order
+date, ticker and quantity without comparing the cost with cash remaining
+at that point in the order sequence. The standard run reproduced all 345
+cash rejections, but their individual reasons still need checking.
+
+**Retest.** Check one affordable order and one that earlier purchases
+made unaffordable. Then replay the 345 rejections in execution order,
+including fees and any applicable slippage.
+
+#### 3. The engine filled more shares than traded in the entire session
+
+The test set daily volume to one share and requested an intraday purchase
+of five shares followed by a full exit at the close.
+
+**Expected.** A session with one share traded cannot support a five-share
+purchase and a five-share sale. The simulator should reject the order or
+flag the fills as infeasible during reconciliation.
+
+**Observed.** The [execution check](backtester/engine.py) accepted any
+positive volume. It filled all five shares at the open and another five
+at the close. Every EQ row in the evaluation period had volume of at
+least ten shares, so this specific shortfall did not occur in the study.
+Daily volume alone cannot confirm liquidity at the open or close.
+
+**Retest.** Check zero volume, one share and ten shares against the same
+round trip. Keep full-day volume out of the opening decision and check
+the combined quantity of both fills when reviewing the session.
+
+### Overnight valuation and remaining checks
+
+The 60-stock basket reproduced 385 dividend components, four splits,
+three bonuses, three demergers, two mergers and one restructuring.
+There were ten claim legs and 1,169 missing EQ prices. The strict
+account left 1,072 daily values blank.
+
+The ending value excluding SpiceJet came to INR 1,207,923.59. Adding
+the developer's carried SpiceJet value of INR 40.05 gives the reported
+INR 1,207,963.64. The three BSE Parquet files and `500285.csv` were
+missing locally, so the review could not verify that price independently.
+
+Before approval, retest all three findings on the revised commit. With
+the [BSE inputs](backtester/SETTLEMENTS.md#local-inputs) in place, run
+`python -m backtester.study` and `python -m backtester.verify` twice
+using separate output folders. Check all 1,241 daily valuations and
+compare the 51 output files byte for byte. Record the tested commit,
+reviewer's name and results here.
