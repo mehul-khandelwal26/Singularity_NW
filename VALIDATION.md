@@ -105,21 +105,28 @@ exercise and call cash flows remain flagged for portfolio review.
 
 ## PR #3 · Daily portfolio backtester · 28 December 2026
 
-**Changes needed.** Independent sign-off is pending.
-All 614 tests passed and the five intraday runs
-matched the [developer results](backtester/FINDINGS.md). Three additional
-checks exposed problems with split accounting, order verification and
-trading volume. All three remain open on [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
+**Changes needed.** [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3)
+now passes the rejection and volume checks. The final report accounts for
+the split, but the strategy still sees the wrong holdings after confirmation.
+Independent sign-off is pending.
 
 - Developer - Arush Agrawal
 - Reviewer - Mehul Khandelwal (`mehul-khandelwal26`), with Codex assistance
 - Initial review - [`a0f11ad6bd182e5948f26d091db51c49809aa08a`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a0f11ad6bd182e5948f26d091db51c49809aa08a)
+- Retest - [`a73ddb6`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a73ddb6fbfc1f1ca41a0383f5567e036fb30fd46) on 28 December 2026
 - Environment - Windows 11 build 26300, Python 3.14.3, pytest 9.2.0 and
   pyarrow 27.0.0 in the project `.venv`.
 - Inputs - Synthetic test cases and the local NSE export for 60 stocks.
   The evaluation ran from 20 December 2021 through 18 December 2026.
 
-### Tests and reproduction
+### Retest at `a73ddb6`
+
+All 627 tests passed, including 71 backtester tests and all 13 new
+[regression cases](backtester/tests/test_review.py). The five intraday
+runs reproduced all 362,156 fills and the ending balances below.
+INFY Rule B again ended at INR 993,953.13 including dividends.
+
+### Initial tests at `a0f11ad`
 
 Ran `python -B -m pytest -p no:cacheprovider -q backtester/tests` and
 then `python -B -m pytest -p no:cacheprovider -q` from the repository root.
@@ -142,7 +149,7 @@ For the RELIANCE exercise, the exported opens were INR 1,285.50 on
 INR 444.00 before fees. Subtracting the loss and INR 25.266 in fees
 from INR 100,000 gave INR 99,530.73, matching the reported final equity.
 
-### Strategy results
+### Initial strategy results
 
 Each run started with INR 1,000,000. The two INFY figures include gross
 dividends. The intraday positions closed each day.
@@ -157,10 +164,10 @@ dividends. The intraday positions closed each day.
 | INFY Rule B | 993,953.13 | 993,953.13 |
 | INFY buy and hold | 997,541.99 | 997,541.99 |
 
-### Open findings
+### Findings and retest results
 
-The following cases used synthetic inputs. They show where the current
-checks fail. Their impact on the historical runs is recorded separately below.
+Each case starts with the synthetic test that failed at `a0f11ad` and
+ends with the result at `a73ddb6`.
 
 #### 1. A late split notice left five shares unaccounted for
 
@@ -184,9 +191,30 @@ never revisited the missing five shares. The account showed a 25% loss
 even after confirmation. The review did not establish whether any
 historical trade crossed a late split in this way.
 
-**Retest.** Repeat the exit with a late notice. Check that the strategy
-cannot see the notice early and that the final report accounts for all
-ten shares or flags the unresolved trade.
+**Retest — partially fixed.** With fees disabled, the corrected report
+showed INR 750 in cash and five shares worth INR 250. The original test
+ended on 5 January, the day the split was confirmed. It never checked
+what the strategy would do at the next open.
+
+Extending the test through 9 January exposed the remaining error. With
+the standard 0.1% fee, the market confirmed the split on 5 January, but
+the strategy still saw zero shares. It set a target of five shares.
+On 8 January the engine bought five more at INR 50 even though the account
+already held five. The price fell to INR 40 on 9 January.
+
+| After confirmation | Expected | Observed |
+| --- | ---: | ---: |
+| Shares visible to the strategy on 5 January | 5 | 0 |
+| Shares bought on 8 January | 0 | 5 |
+| Final holdings | 5 | 10 |
+| Total fees (INR) | 0.75 | 1.00 |
+| Final equity (INR) | 949.25 | 899.00 |
+
+The extra purchase cost INR 50.25 in losses and fees. The [engine](backtester/engine.py)
+reconciles holdings only after the last decision. On the next revision,
+check that the strategy sees the corrected position from confirmation
+onward, without changing earlier decisions or fills. A target of five
+should trigger no purchase. A target of zero should sell the remaining five.
 
 #### 2. The verifier accepted an incorrect insufficient-cash rejection
 
@@ -200,11 +228,13 @@ had enough cash to buy all five shares.
 **Observed.** The verifier accepted the rejection. It checked the order
 date, ticker and quantity without comparing the cost with cash remaining
 at that point in the order sequence. The standard run reproduced all 345
-cash rejections, but their individual reasons still need checking.
+cash rejections without verifying their individual reasons.
 
-**Retest.** Check one affordable order and one that earlier purchases
-made unaffordable. Then replay the 345 rejections in execution order,
-including fees and any applicable slippage.
+**Retest — resolved.** The verifier flagged the false rejection and
+checked all 349 rejections in execution order. Each of the 345 cash
+rejections had a genuine shortfall after earlier orders and fees.
+The smallest was INR 6.39835. Two missing bars, one non-EQ bar and
+one trading restriction accounted for the other four.
 
 #### 3. The engine filled more shares than traded in the entire session
 
@@ -221,9 +251,10 @@ at the close. Every EQ row in the evaluation period had volume of at
 least ten shares, so this specific shortfall did not occur in the study.
 Daily volume alone cannot confirm liquidity at the open or close.
 
-**Retest.** Check zero volume, one share and ten shares against the same
-round trip. Keep full-day volume out of the opening decision and check
-the combined quantity of both fills when reviewing the session.
+**Retest — resolved.** The simulator rejected the five-share round trip
+at daily volumes of 0, 1, 5 and 9 and accepted it at 10. A volume rejection
+did not free up funds for another order at the same open. The lowest
+daily EQ volume in the evaluation period was 3,147 shares.
 
 ### Overnight valuation and remaining checks
 
@@ -237,8 +268,7 @@ the developer's carried SpiceJet value of INR 40.05 gives the reported
 INR 1,207,963.64. The three BSE Parquet files and `500285.csv` were
 missing locally, so the review could not verify that price independently.
 
-Before approval, retest all three findings on the revised commit. With
-the [BSE inputs](backtester/SETTLEMENTS.md#local-inputs) in place, run
+With the [BSE inputs](backtester/SETTLEMENTS.md#local-inputs) in place, run
 `python -m backtester.study` and `python -m backtester.verify` twice
 using separate output folders. Check all 1,241 daily valuations and
 compare the 51 output files byte for byte. Record the tested commit,
