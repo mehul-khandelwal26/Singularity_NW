@@ -3,11 +3,13 @@ import argparse
 import csv
 import json
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal as D
 from fractions import Fraction
 from pathlib import Path
 
 from data import dataset
+from data.market import load
 from data.portfolio_terms import SCHEMES
 from .report import chart
 
@@ -22,56 +24,93 @@ def require(valid, message):
         raise ValueError(message)
 
 
-def check_scenario(folder, prices, expected, summary, fee_rate, slip):
+def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=None, audit=None):
+    """Rebuild the expected order sequence from signals, never from fill order."""
     cash = D(summary["cash"])
     amount = summary["shares"]
     fees = D(0)
-    held = {}
+    requests = defaultdict(list)
+    for day, ticker in expected:
+        requests[day].append(ticker)
     transactions = defaultdict(list)
     for fill in read(folder / "trades.csv"):
         transactions[fill["date"]].append(fill)
-    rejects = set()
+    rejects = {}
     for row in read(folder / "rejected.csv"):
         key = row["date"], row["ticker"]
         require(key in expected and key not in rejects and int(row["signed_shares"]) == amount,
                 f"Unexpected rejection {key}")
-        rejects.add(key)
-    filled = set()
+        rejects[key] = row["reason"]
+    rejection_count = len(rejects)
+    filled = 0
     days = []
     for row in read(folder / "equity.csv"):
         day = row["date"]
         days.append(day)
-        closing = False
-        for fill in transactions.pop(day, ()):
-            key = day, fill["ticker"]
+        available = cash
+        winners = []
+        # The study submits equal size orders, so ties are alphabetical.
+        for ticker in sorted(requests.pop(day, [])):
+            key = day, ticker
             bar = prices.get(key)
-            require(bar is not None and D(bar["volume"]) > 0, f"Untradable {key}")
-            qty = int(fill["signed_shares"])
-            if fill["session"] == "open":
-                require(not closing and key in expected and key not in filled and qty == amount,
-                        f"Unexpected buy {key}")
-                held[key] = qty
-                filled.add(key)
-                price = D(bar["open"]) * (1 + slip)
+            reason = None
+            cost = None
+            before = available
+            if market is not None and not market.schedule(ticker, date.fromisoformat(day))["schedule_permitted"]:
+                reason = "restricted"
+            elif bar is None:
+                # The raw EQ export alone cannot distinguish BE from a gap.
+                require(market is not None, f"Cannot verify missing observation {key}")
+                status = market.status(ticker, date.fromisoformat(day))
+                require(not status["observed"] or status["series"] != "EQ", f"Missing EQ export {key}")
+                reason = "non-EQ" if status["observed"] else "missing"
+            elif bar.get("series", "EQ") != "EQ":
+                reason = "non-EQ"
             else:
-                closing = True
-                require(fill["session"] == "close" and qty == -amount and held.pop(key, 0) == amount,
-                        f"Unexpected exit {key}")
-                price = D(bar["close"]) * (1 - slip)
+                price = D(str(bar["open"])) * (1 + slip)
+                cost = (price * amount) * (1 + fee_rate)
+                if cost > available:
+                    reason = "insufficient cash"
+                else:
+                    available -= cost
+                    volume = D(str(bar["volume"]))
+                    if volume < 2 * amount:
+                        reason = "no volume" if volume == 0 else "insufficient volume"
+            actual = rejects.pop(key, None)
+            require(actual == reason,
+                    f"Wrong rejection {key}: expected {reason}, got {actual}, budget {before}, cost {cost}")
+            if reason is None:
+                winners.append(ticker)
+            elif audit is not None:
+                audit.append((day, ticker, reason, before, cost))
+
+        fills = transactions.pop(day, [])
+        require(len(fills) == 2 * len(winners), f"Incorrect fill count on {day}")
+        for i, fill in enumerate(fills):
+            entry = i < len(winners)
+            ticker = winners[i % len(winners)]
+            session = "open" if entry else "close"
+            qty = amount if entry else -amount
+            key = day, ticker
+            require((fill["ticker"], fill["session"], int(fill["signed_shares"])) ==
+                    (ticker, session, qty), f"Execution order mismatch {key}")
+            price = D(str(prices[key][session])) * (1 + slip if entry else 1 - slip)
             cost = abs(qty) * price * fee_rate
             require(price == D(fill["price"]) and cost == D(fill["fee"]), f"Price or fee {key}")
             fees += cost
             cash -= price * qty + cost
             require(cash >= 0, f"Borrowing on {day}")
-        require(not held and cash == D(row["equity"]) == D(row["cash"])
+        filled += len(winners)
+        require(cash == D(row["equity"]) == D(row["cash"])
                 and fees == D(row["fees"]), f"Balance on {day}")
     info = summary[folder.name]
     require(len(days) == summary["sessions"] and days == sorted(set(days))
             and days[0] == summary["first"] and days[-1] == summary["last"]
-            and not transactions and cash == D(info["final"]) and fees == D(info["fees"])
-            and len(filled) == info["closed_trades"] and len(rejects) == info["rejected"]
-            and not filled & rejects and filled | rejects == expected, f"Order mismatch in {folder}")
-    return 2 * len(filled)
+            and not transactions and not requests and not rejects
+            and cash == D(info["final"]) and fees == D(info["fees"])
+            and filled == info["closed_trades"] and rejection_count == info["rejected"],
+            f"Order mismatch in {folder}")
+    return 2 * filled
 
 
 def check_overnight(folder, prices, summary):
@@ -169,6 +208,7 @@ def check_overnight(folder, prices, summary):
 
 def verify(folder):
     summary = json.loads((folder / "summary.json").read_text())
+    market = load()
     prices = {(r["date"], r["ticker"]): r for r in read(dataset.OUTPUT)}
     dates = sorted({day for day, _ in prices})
     prior = dict(zip(dates[1:], dates))
@@ -190,8 +230,12 @@ def verify(folder):
                              ("no_fee", "0", "0"), ("double_fee", ".002", "0"),
                              ("slippage_5bps", ".001", ".0005")):
         expected = eligible if name == "intraday_baseline" else entries
-        count = check_scenario(folder / name, prices, expected, summary, D(rate), D(slip))
-        print(name, count, "fills reconciled")
+        audit = []
+        count = check_scenario(folder / name, prices, expected, summary, D(rate), D(slip),
+                               market=market, audit=audit)
+        shortages = [cost - cash for _, _, reason, cash, cost in audit if reason == "insufficient cash"]
+        print(name, count, "fills reconciled,", len(audit), "rejections verified,",
+              len(shortages), "cash shortages, smallest INR", min(shortages, default=0))
     check_overnight(folder / "hold_all", prices, summary)
     chart(folder)
 

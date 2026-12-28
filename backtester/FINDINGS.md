@@ -2,8 +2,36 @@
 
 Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
 Codex ran these checks on 28 December 2026 using Windows, Python 3.13.5
-and local changes based on `e190100`. The [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026)
+and local changes based on `66e52a1`. The [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026)
 covers the review and open issues.
+
+## Retest after Mehul's review
+
+The [regression tests](tests/test_review.py) reproduce the three issues from
+`a0f11ad`. Run `python -m pytest -q backtester/tests/test_review.py` for
+the 13 targeted cases.
+
+1. **Late split.** The strategy sold five shares at INR 50. On confirmation,
+   replaying the fills left INR 750 in cash and five unsold shares worth
+   INR 250. Ending equity was INR 1,000 with no drawdown. The original
+   callback snapshots and order quantities did not change. A run ending
+   while confirmation was pending stopped. None of the seven historical
+   split or bonus records had a later disclosure date in the pinned inputs.
+2. **Rejected orders.** The verifier now flags the false rejection of an
+   INR 500.50 order with INR 1,000,000 available. In the standard run all
+   345 cash rejections were valid. The smallest shortfall was INR 6.39835.
+   Two missing bars, one non-EQ bar and one schedule restriction accounted
+   for the other four rejections. All five scenarios reconciled.
+3. **Volume.** Five shares bought and five sold require at least ten shares
+   traded. The simulator rejected volumes of 0, 1, 5 and 9, and accepted 10.
+   Those outcomes did not change opening funds allocated to later orders.
+   The minimum observed daily EQ volume during evaluation was 3,147 shares.
+
+The two new study runs matched each other and the original 51 files byte
+for byte. Both used the [local BSE inputs](SETTLEMENTS.md#local-inputs).
+The verifier reconciled all 1,241 overnight balances and ten claim legs.
+These are developer results. Independent overnight review still requires
+the three BSE files and the local 33-row SpiceJet extension.
 
 ## Week 1 portfolio exercise
 
@@ -35,7 +63,7 @@ The simulation assumes full fills at each open with zero slippage.
 Run the [study and verification commands](README.md#reproduce-the-multi-year-study)
 and repeat both with `--output build/study-repeat`.
 
-- All 614 tests passed, including 556 pipeline and 58 backtester tests.
+- All 627 tests passed, including 556 pipeline and 71 backtester tests.
   Root discovery initially found old copies under `data/processed`. `pytest.ini`
   now excludes that generated directory. A missing adjustment factor in
   the synthetic dividend fixture was corrected before the final run.

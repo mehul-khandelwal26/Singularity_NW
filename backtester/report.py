@@ -10,16 +10,16 @@ def summarize(result):
     volatility = stdev(returns) if len(days) > 1 else None
     elapsed = (days[-1].day - days[0].day).days
     # A closed trade spans the first purchase through the final sale per ticker.
-    shares, flows = {}, {}
+    positions = {row.day: row.positions for row in days}
+    flows = {}
     profits = []
     turnover = Decimal(0)
     for fill in result.trades:
         symbol = fill.ticker
         value = fill.price * fill.shares
         turnover += abs(value)
-        shares[symbol] = shares.get(symbol, 0) + fill.shares
         flows[symbol] = flows.get(symbol, 0) - value - fill.fee
-        if not shares[symbol]:
+        if fill.shares < 0 and symbol not in positions[fill.day]:
             profits.append(flows.pop(symbol))
     return {
         "total_return": result.total_return,

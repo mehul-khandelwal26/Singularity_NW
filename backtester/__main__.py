@@ -39,7 +39,7 @@ def main():
         shares = position.shares if position else 0
         print(f"  {row.day} {shares:14} {row.cash:12.2f} {row.equity:10.2f} {row.daily_return:12.2%}")
     last = result.days[-1]
-    print(f"Net P&L INR {last.realized:.2f} | Fees INR {last.fees:.2f} | "
+    print(f"Net P&L INR {last.equity - result.initial_cash:.2f} | Fees INR {last.fees:.2f} | "
           f"Return {result.total_return:.2%} | Max drawdown {result.max_drawdown:.2%}")
     stats = summarize(result)
     for key in ("daily_volatility", "daily_sharpe", "turnover", "closed_trades", "win_rate", "cagr"):

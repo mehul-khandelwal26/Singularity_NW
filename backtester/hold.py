@@ -105,7 +105,7 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
                 continue
             bar = rows[0]
             if day == days[0]:
-                if not market.schedule(ticker, day)["schedule_permitted"] or bar["volume"] <= 0:
+                if not market.schedule(ticker, day)["schedule_permitted"] or bar["volume"] < shares:
                     raise ValueError(f"Blocked initial order for {ticker}")
                 price = amount(bar["open"])
                 fee = account.trade(ticker, shares, price)

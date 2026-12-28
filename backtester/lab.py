@@ -60,6 +60,7 @@ def real_lab(market, ticker, start, end, folder):
             or tuple(b["date"] for b in adjusted) != tuple(dates)
             or any(b["factor"] != 1 for b in adjusted)
             or any(b["series"] != "EQ" or b["volume"] <= 0
+                   or (b["date"] in (dates[0], dates[3]) and b["volume"] < 10)
                    or not market.schedule(ticker, b["date"])["schedule_permitted"]
                    or market.status(ticker, b["date"])["pending_adjustment"]
                    or market.status(ticker, b["date"])["distribution_reset"]

@@ -42,17 +42,33 @@ positions are valued at that close without an automatic sale.
   Market orders fill in full at the raw open plus adverse slippage (default
   zero, in basis points). Buys pay more and sells receive less. Fees apply to
   the fill value on both sides (default 0.1%). No taxes or settlement delay.
-  Positive daily volume is a retrospective fill check, not an opening signal.
+  The engine allocates opening cash before checking full-day volume.
+  A five-share intraday round trip needs at least ten shares of volume.
+  If the volume check fails, both fills are rejected and the reservation
+  expires without funding another opening order. The volume total cannot
+  establish the liquidity available at either individual price.
 - Decimal INR accounting uses average cost. Buy fees enter cost and sale fees
   reduce proceeds. Display rounding is separate from the ledger. Returns and
   peak-to-close drawdown are fractions of equity, starting with initial cash.
 - Use frozen universe tickers. Trading starts on or after 19 December 2021.
-  A blocked schedule, missing execution bar, non-EQ fill, zero volume or
-  insufficient funds stops the simulation. Missing equity marks, detected
-  share changes and distribution resets also stop an overnight position.
+  In overnight mode, a blocked schedule, missing execution bar, non-EQ
+  fill, insufficient volume or insufficient funds stops the simulation.
+  Missing equity marks, visible pending share changes and distribution
+  resets also stop an overnight position.
 - The callback engine measures price returns. Its overnight mode stops at
   unresolved changes. Only the separate retrospective reports below use
   the full action catalogue. They cannot fund trades or affect signals.
+
+### Late share changes
+
+The callback sees only the information available at each close. After the
+last decision, the engine checks adjusted history through the last simulated
+close for every stock held overnight, including positions that appeared
+closed. If a split was confirmed late, it rebuilds the reported positions
+and returns from actual fills with the corrected units effective on the
+ex-date. Cash, fees, order quantities and earlier callbacks stay unchanged.
+The corrected ledger can contain residual shares even after a target of zero.
+An unconfirmed adjustment crossing the audited history stops reconciliation.
 
 ## Reading the report
 
@@ -82,9 +98,11 @@ For a fresh setup, first prepare the [BSE valuation inputs](SETTLEMENTS.md#local
 
 Open `build/study/summary.json` for the numbers and `build/study/equity.svg`
 for the comparison chart. Both commands accept `--output build/study-repeat`
-to keep a second copy. The verifier checks order dates, fills, charges,
-rejections and balances against data/prices.csv. It uses the exported
-signals as inputs. Unit tests check the signal calculations separately.
+to keep a second copy. The verifier replays equal-size intraday orders in
+alphabetical order using exported signals, raw EQ prices, dated schedules
+and session status. It checks every rejection against opening buying power
+after previous reservations, slippage, fees and the round-trip volume limit.
+Unit tests check the signal calculations separately.
 
 ### Decisions and execution
 
