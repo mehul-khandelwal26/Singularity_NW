@@ -1,4 +1,4 @@
-"""Opt-in source-backed regressions. Run as a module with a verified v1 study path."""
+"""Opt-in source-backed regressions. Run as a module with a verified v2 study path."""
 import csv
 import json
 import shutil
@@ -109,6 +109,12 @@ def run(source):
                               eligible, terms, info["overnight_infy"])
 
         infy()
+        for key in ("daily_sharpe_low95", "daily_sharpe_high95", "mean_weight_turnover"):
+            original = info["overnight_infy"][key]
+            info["overnight_infy"][key] = "0"
+            with pytest.raises(ValueError, match=key):
+                infy()
+            info["overnight_infy"][key] = original
         info["overnight_infy"]["gross_final"] = "99999999"
         with pytest.raises(ValueError, match="gross_final"):
             infy()

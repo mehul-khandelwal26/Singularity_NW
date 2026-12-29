@@ -4,7 +4,7 @@ import csv
 import re
 from collections import Counter, defaultdict
 from datetime import date
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
@@ -19,7 +19,7 @@ from data.share_basis import AUTOMATIC
 from . import bse, schema
 from .hold import catalogue, validate_boundaries
 from .overnight import supplementary_income, supporting_prices
-from .portfolio import precision
+from .portfolio import amount, precision
 from .report import chart_text
 
 
@@ -31,7 +31,7 @@ def read(path):
             raise ValueError(f"Invalid header {path}")
         integers = {"signed_shares", "shares", "units", "sessions", "whole", "before",
                     "after", "missing", "claims"}
-        numbers = set(("cash equity realized unrealized fees daily_return drawdown price fee "
+        numbers = set(("cash equity realized unrealized fees daily_return drawdown weight_turnover price fee "
                        "initial final return price_equity dividend accrued gross_equity close "
                        "gross_dividend accrued_dividends whole_value fraction_value amount value "
                        "originals dividends fractions prelisting income stale_in_originals").split())
@@ -98,7 +98,7 @@ def check_periods(folder, days, balances, initial):
             i, j = indices[0], indices[-1]
             opening = balances[i-1] if i else initial
             rows.append((label, days[i], days[j], str(j-i+1), opening, balances[j],
-                         balances[j]/opening - 1))
+                         (balances[j] - opening) / opening))
     for row, expected in zip(read(folder / "periods.csv"), rows, strict=True):
         actual = tuple(row.values())
         require(actual[:4] + tuple(map(D, actual[4:])) == expected,
@@ -126,6 +126,22 @@ def check_claim_price(item, scheme, leg, when, markets):
     expected = rate * part.numerator / part.denominator
     require(price == D(item["close"]) and D(item["fraction_value"]) == expected
             and item["method"] == method, f"Invalid claim price for {leg.isin} on {when}")
+
+
+def risk_metrics(returns, final, initial, elapsed):
+    vol = stdev(returns) if len(returns) > 1 else None
+    ratio = mean(returns) / vol if vol else None
+    lower = upper = growth = None
+    if ratio is not None:
+        radius = ((1 + ratio * ratio / 2) / len(returns)).sqrt() * D("1.96")
+        lower, upper = ratio - radius, ratio + radius
+    if elapsed >= 730:
+        with localcontext() as ctx:
+            ctx.prec = 160
+            rate = (final / initial) ** (D("365.25") / elapsed) - 1
+        growth = +rate
+    return dict(daily_volatility=vol, daily_sharpe=ratio, daily_sharpe_low95=lower,
+                daily_sharpe_high95=upper, cagr=growth)
 
 
 def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=None, audit=None, series=None):
@@ -228,7 +244,9 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
         drawdown = (peak - cash) / peak
         max_drawdown = max(max_drawdown, drawdown)
         balances.append(cash)
-        returns.append(cash / previous - 1)
+        returns.append((cash - previous) / previous)
+        if "weight_turnover" in row or series is not None:
+            require(D(row["weight_turnover"]) == 0, f"Non-flat closing weights on {day}")
         # Every position closes daily, so all net changes are realized.
         for field, value in (("realized", cash - initial), ("unrealized", 0),
                              ("daily_return", returns[-1]), ("drawdown", drawdown)):
@@ -238,16 +256,14 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
             and info["final"] is not None and cash == D(info["final"]) and fees == D(info["fees"])
             and filled == info["closed_trades"] and rejection_count == info["rejected"],
             f"Order mismatch in {folder}")
-    volatility = stdev(returns) if len(days) > 1 else None
     elapsed = (date.fromisoformat(days[-1]) - date.fromisoformat(days[0])).days
     if series is not None:
         check_periods(folder, days, balances, initial)
         series[folder.name] = [dict(date=d, equity=v) for d, v in zip(days, balances)]
-    ledger_metrics(info, dict(total_return=cash/initial-1, max_drawdown=max_drawdown,
-                             daily_volatility=volatility, turnover=turnover/mean(balances),
-                             daily_sharpe=mean(returns)/volatility if volatility else None,
+    ledger_metrics(info, dict(total_return=(cash-initial)/initial, max_drawdown=max_drawdown,
+                             mean_weight_turnover=D(0), turnover=turnover/mean(balances),
+                             **risk_metrics(returns, cash, initial, elapsed),
                              win_rate=D(wins)/filled if filled else None,
-                             cagr=(cash/initial)**(D("365.25")/elapsed)-1 if elapsed >= 730 else None,
                              fills=2*filled, tickers_filled=len(traded)), folder.name, series is not None or "schema" in summary)
     return 2 * filled
 
@@ -265,7 +281,7 @@ def check_events(day, terms, reported, units, expected):
         credit = D(0)
         require(source not in journal, f"Duplicate source {source} on {day}")
         if kind == "dividend":
-            credit = qty * value
+            credit = qty * amount(value)
             dividend += credit
         else:
             require(sym not in changed, f"Ambiguous share basis on {day} for {sym}")
@@ -572,6 +588,8 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
     initial = previous = cash = peak = D(1000000)
     cost = realized = fees = gross = income = worst = D(0)
     qty = wins = closed = fills = 0
+    prior_weight = D(0)
+    weight_changes = []
     returns, balances = [], []
     trades = read(folder / "trades.csv")
     require(not list(read(folder / "rejected.csv")), "Unexpected INFY rejection")
@@ -583,7 +601,7 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
         for ticker, kind, rate, source in terms.get(when, ()):
             if ticker == "INFY" and qty:
                 require(kind == "dividend", f"Unsupported INFY event {source}")
-                credit += qty * rate
+                credit += qty * amount(rate)
         income += credit
         delta = (5 * (key in entries) - qty) if key in eligible else 0
         bar = prices.get(key)
@@ -616,22 +634,24 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
         drawdown = (peak-equity)/peak
         worst = max(worst, drawdown)
         balances.append(equity)
-        returns.append(equity/previous-1)
+        returns.append((equity-previous)/previous)
+        weight = mark / equity
+        weight_changes.append(abs(weight - prior_weight) / 2)
+        prior_weight = weight
         previous = equity
         require(row["date"] == day and tuple(map(D, list(row.values())[1:])) ==
-                (cash, equity, realized, mark-cost, fees, returns[-1], drawdown),
+                (cash, equity, realized, mark-cost, fees, returns[-1], drawdown, weight_changes[-1]),
                 f"Incorrect INFY ledger {day}")
         require(accrual["date"] == day and tuple(map(D, list(accrual.values())[1:])) ==
                 (equity, credit, income, equity+income), f"Incorrect INFY income {day}")
     require(next(trades, None) is None, "Extra INFY trades")
     check_periods(folder, days, balances, initial)
-    vol = stdev(returns) if len(days) > 1 else None
     elapsed = (date.fromisoformat(days[-1])-date.fromisoformat(days[0])).days
     check_metrics(info, dict(final=equity, fees=fees, rejected=0, fills=fills, closed_trades=closed,
                              tickers_filled=int(bool(fills)), win_rate=D(wins)/closed if closed else None,
-                             dividends=income, gross_final=equity+income, total_return=equity/initial-1,
-                             daily_volatility=vol, daily_sharpe=mean(returns)/vol if vol else None,
-                             cagr=(equity/initial)**(D("365.25")/elapsed)-1 if elapsed >= 730 else None,
+                             dividends=income, gross_final=equity+income, total_return=(equity-initial)/initial,
+                             **risk_metrics(returns, equity, initial, elapsed),
+                             mean_weight_turnover=mean(weight_changes),
                              turnover=gross/mean(balances), max_drawdown=worst), "overnight_infy")
 
 

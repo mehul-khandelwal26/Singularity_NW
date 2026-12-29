@@ -101,7 +101,7 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
                 seen.add(source)
                 credit = Decimal(0)
                 if kind == "dividend":
-                    credit = units * terms
+                    credit = units * amount(terms)
                     dividends += credit
                 elif kind in AUTOMATIC:
                     account.change_units(ticker, terms)

@@ -84,7 +84,10 @@ class Market:
     def status(self, ticker, day, *, opening=False):
         key, close = self._close(ticker, day, opening)
         row = self._grid[key, close]
-        return {name: value for name, value in row.items() if name != "security_id"}
+        status = {name: value for name, value in row.items() if name != "security_id"}
+        if "distribution_ex_dates" in status:
+            status["distribution_ex_dates"] = tuple(status["distribution_ex_dates"])
+        return status
 
     def ready(self, ticker, day, lookback, *, opening=False):
         status = self.status(ticker, day, opening=opening)
@@ -145,6 +148,24 @@ def load():
             or manifest["rows"] != summary["series"]["EQ"] or manifest["basis"] != "raw EQ"):
         raise ValueError("Stale or corrupt final dataset")
     members, days, bars, grid = dataset.read_tables(folder, summary)
+    # Older publications only stored the signal reset flag. Recover the
+    # entitlement dates from the matching, pinned portfolio publication.
+    if any(cell.get("distribution_reset") and "distribution_ex_dates" not in cell
+           for cell in grid.values()):
+        source, _ = dataset.checked(portfolio_events.OUTPUT, summary["inputs"]["portfolio"],
+                                    ("portfolio_events.csv",))
+        for item in actions.read(source / "portfolio_events.csv"):
+            if item["category"] != "demerger" or item["isin"] not in members:
+                continue
+            ex = date.fromisoformat(item["ex_date"])
+            i = bisect_left(days, max(ex, date.fromisoformat(item["information_from"])))
+            if i < len(days):
+                cell = grid[item["isin"], days[i]]
+                if not cell["distribution_reset"]:
+                    raise ValueError("Distribution disclosure disagrees with coverage")
+                cell.setdefault("distribution_ex_dates", []).append(ex)
+        if any(c.get("distribution_reset") and not c.get("distribution_ex_dates") for c in grid.values()):
+            raise ValueError("Distribution reset without an entitlement date")
     events = actions.read(audit / "corporate_actions_normalized.csv")
     schemes = actions.read(audit / "scheme_relationships.csv")
     return Market(members, days, bars, grid, events, schemes)

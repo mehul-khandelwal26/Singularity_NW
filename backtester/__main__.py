@@ -42,9 +42,10 @@ def main():
     print(f"Net P&L INR {last.equity - result.initial_cash:.2f} | Fees INR {last.fees:.2f} | "
           f"Return {result.total_return:.2%} | Max drawdown {result.max_drawdown:.2%}")
     stats = summarize(result)
-    for key in ("daily_volatility", "daily_sharpe", "turnover", "closed_trades", "win_rate", "cagr"):
+    for key in ("daily_volatility", "daily_sharpe", "daily_sharpe_low95", "daily_sharpe_high95",
+                "mean_weight_turnover", "turnover", "closed_trades", "win_rate", "cagr"):
         value = stats[key]
-        fmt = "d" if key == "closed_trades" else ".4f" if key == "daily_sharpe" else ".2%"
+        fmt = "d" if key == "closed_trades" else ".4f" if key.startswith("daily_sharpe") else ".2%"
         print(key, "N/A" if value is None else format(value, fmt))
     print(f"Cash benchmark INR {result.initial_cash:.2f}")
     try:

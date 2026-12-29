@@ -32,7 +32,9 @@ print(result.days[-1].equity, result.total_return, result.max_drawdown)
 
 The callback receives a read-only end-of-day snapshot with raw EQ closes,
 positions, cash, equity, cumulative fees and profit or loss. It returns
-whole-share targets for the next session. Omit a ticker to hold it and
+whole-share targets from 0 through 10^18 for the next session. The engine
+checks the limit before funding and requires a boolean for `intraday`.
+Omit a ticker to hold it and
 set its target to zero to sell. The final close has no callback. Remaining
 positions are valued at that close without an automatic sale.
 
@@ -53,8 +55,8 @@ positions are valued at that close without an automatic sale.
 - Use frozen universe tickers. Trading starts on or after 19 December 2021.
   In overnight mode, a blocked schedule, missing execution bar, non-EQ
   fill, insufficient volume or insufficient funds stops the simulation.
-  Missing equity marks, visible pending share changes and distribution
-  resets also stop an overnight position.
+  Missing equity marks and unresolved corporate actions affecting an
+  overnight position also stop the simulation.
 - The callback engine measures price returns. Its overnight mode stops at
   unresolved changes. Only the separate retrospective reports below use
   the full action catalogue. They cannot fund trades or affect signals.
@@ -73,6 +75,16 @@ can trade it at the next open. Earlier decisions, including that morning's
 fills, remain fixed. The returned report restates historical balances.
 Pending changes that affect a holding prevent a final valuation. Pending
 changes during a period with no exposure do not block the report.
+After a replay the engine rechecks restored holdings against other pending
+changes before calling the strategy, including when it has already re-entered.
+
+A disclosed demerger resets the signal window when it becomes known and
+effective. The coverage field `distribution_ex_dates` identifies the actual
+entitlement dates at that close. For older local exports the loader recovers
+these dates from the matching portfolio catalogue. A holding at the close
+before the ex-date stops the price-only simulation on disclosure, even if
+sold at the ex-open. Buying at the ex-open creates no such claim. Later
+replays also check earlier disclosures for newly restored exposure.
 
 ## Reading the report
 
@@ -84,8 +96,21 @@ fixed before observing any prices in the simulation.
 Daily volatility is the sample standard deviation of account returns,
 including day one against starting cash. Daily Sharpe divides the mean
 by that deviation with a zero risk-free rate. Undefined ratios show N/A.
-CAGR requires at least 730 elapsed days. Turnover divides gross traded
-value by mean closing equity. A trade counts from first buy to full exit
+The daily 95% interval uses the Maths Primer §7 normal approximation
+`SR ± 1.96 × sqrt((1 + SR²/2) / n)` for n daily observations. The bounds
+`daily_sharpe_low95` and `daily_sharpe_high95` are unannualized and undefined
+with fewer than two observations or zero volatility. Serial dependence,
+changing conditions and strategy selection limit the independent-return
+assumption. CAGR requires at least 730 elapsed days.
+
+Each equity row reports `weight_turnover`, half the sum of absolute changes
+in individual closing stock weights since the previous close. Start with
+zero stock weights, divide each holding's market value by total equity,
+and exclude cash from the sum. This captures price drift as well as trades.
+`mean_weight_turnover` averages all sessions, including the first. A flat
+intraday book has zero closing weight change even when trading heavily.
+`turnover` separately divides gross traded value by mean closing equity.
+A trade counts from first buy to full exit
 per ticker. Win rate counts profitable closed trades after fees.
 The optional output directory receives equity.csv, trades.csv and rejected.csv.
 
@@ -106,13 +131,13 @@ Use a fresh output directory. Generation refuses a nonempty directory.
 The last command requires the full local publication. It changes temporary
 copies to test coordinated errors and leaves the original study alone.
 
-### Study format v1
+### Study format v2
 
 [The inventory](schema.py) requires nine directories and 51 files. The root
-contains signals.csv, summary.json with integer schema version 1, and
+contains signals.csv, summary.json with integer schema version 2, and
 equity.svg. The study draws the SVG. Verification reads the files and compares
 the chart with the validated balances. A failed check writes no replacement.
-Older unversioned studies remain historical evidence. Generate a fresh study
+Older studies lack the interval and weight fields. Generate a fresh study
 before using this verifier.
 
 Each of five intraday scenarios and overnight_infy includes trades, rejections,
@@ -141,8 +166,11 @@ fee or equity operation that loses value raises an error. Average-cost
 allocation can recur. It uses 128 digits and releases the remaining basis on
 full exit. Inputs allow at most 40 decimal places and an adjusted exponent
 through 40. Trades and positions are limited to 10^18 shares. Intermediate
-values must also fit. Ratios, callbacks and historical valuation statistics
-use a separate 28-digit context. Display rounding never changes buying power.
+values must also fit. Closed-trade cash flows retain 128 digits. Return
+calculations divide the balance difference by the starting value. CAGR uses
+160 digits before rounding. Ratios and callbacks use a separate 28-digit
+context. Adjusted prices round independently to 18 places. Display rounding
+never changes buying power.
 
 The exchange calendar determines valid sessions, including special weekends.
 An in-range trading ex-date or normalized portfolio boundary on a closed
@@ -172,12 +200,15 @@ a blocked schedule or zero current volume can leave a blank target.
   means no entry. The all-eligible baseline enters on every nonblank signal.
   Both assume executable opening and closing prices. Daily bars cannot
   establish actual liquidity, trade sequence or full fills.
-- Each scenario starts with INR 1,000,000. The engine processes sells before
-  buys, then smaller orders first with alphabetical ties. Intraday orders
+- Each scenario starts with INR 1,000,000. Signed share changes sort in
+  ascending order. Larger sales go first, followed by smaller sales, then
+  smaller buys and larger buys. Equal sizes sort alphabetically. Intraday orders
   expire if blocked, unavailable or unaffordable. There is no same-day reuse
   of closing proceeds at the open. Different costs can change which orders
   fit. The default fee is 0.1% per side. Stress runs use zero fees, 0.2%
   per side or standard fees with five basis points of adverse slippage.
+  Stress prices can fall outside the daily range. They model costs without
+  using the day's eventual high or low to constrain opening decisions.
 - Period reports carry the portfolio across 2021–23, 2024 and 2025–26 in
   order. These are descriptive historical comparisons. The team has already
   examined the data. No untouched test sample or prediction is claimed.
@@ -216,12 +247,17 @@ Arush Agrawal wrote the exercise with Codex assistance. See the
 
 ```powershell
 .\.venv\Scripts\python.exe -m backtester.lab
-.\.venv\Scripts\python.exe -m backtester.lab --real RELIANCE --start 2026-12-14 --end 2026-12-18
+$lab = "build/lab-" + [guid]::NewGuid()
+.\.venv\Scripts\python.exe -m backtester.lab --real RELIANCE --start 2026-12-14 --end 2026-12-18 --output $lab
 ```
 
 The first command reproduces the five synthetic rows in practice/expected.txt.
 The second reads raw NSE EQ opens and closes from the local pipeline and
-writes lab_prices.csv, actual.txt and observations.txt under build/lab/.
+writes lab_prices.csv, actual.txt and observations.txt together in a fresh
+directory (default build/lab/). Existing nonempty directories are refused.
+Real sessions must be in the evaluation period. The largest account move
+uses unrounded balances starting with initial cash, with the earliest date
+winning an exact tie. Only the displayed amount rounds to paise.
 Keep those files local under the [data licence](../DATA_LICENSE.md).
 This separate exercise starts with INR 100,000, buys ten shares at the
 first open and sells at the fourth open. Both orders are set in advance.

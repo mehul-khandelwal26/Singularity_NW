@@ -5,6 +5,8 @@ from fractions import Fraction
 from functools import wraps
 from types import MappingProxyType
 
+MAX_SHARES = 10**18
+
 
 def precision(digits=28, *, exact=False):
     """Isolate financial arithmetic from ambient precision, rounding and traps."""
@@ -35,7 +37,7 @@ def amount(value):
     return number
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Position:
     shares: int
     cost: Decimal  # Remaining cost including buy fees
@@ -53,7 +55,7 @@ class Portfolio:
 
     @property
     def positions(self):
-        return MappingProxyType(self._positions.copy())
+        return MappingProxyType({s: Position(p.shares, p.cost) for s, p in self._positions.items()})
 
     def quantity(self, ticker):
         return self._positions[ticker].shares if ticker in self._positions else 0
@@ -65,7 +67,7 @@ class Portfolio:
         if type(factor) not in (int, Fraction, Decimal):
             raise ValueError("Invalid share factor")
         units = old.shares * factor
-        if not 0 < units <= 10**18 or int(units) != units:
+        if not 0 < units <= MAX_SHARES or int(units) != units:
             raise ValueError("Fractional or invalid share change requires review")
         self._positions[ticker] = Position(int(units), old.cost)
 
@@ -80,7 +82,7 @@ class Portfolio:
         remaining = previous.shares + shares
         if remaining < 0:
             raise ValueError("Insufficient shares")
-        if abs(shares) > 10**18 or remaining > 10**18:
+        if abs(shares) > MAX_SHARES or remaining > MAX_SHARES:
             raise ValueError("Unsupported share quantity")
         value = amount(price) * shares
         fee = abs(value) * self.fee_rate

@@ -2,7 +2,7 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
-from decimal import Decimal, localcontext, ROUND_HALF_EVEN
+from decimal import Context, Decimal, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction
 
 PRICES = ("open", "high", "low", "close")
@@ -68,8 +68,9 @@ def validate_bar(row):
 
 
 def adjusted_price(value, factor):
-    with localcontext() as context:
-        context.prec = 60
+    # Publishing an 18-place price intentionally rounds. Never inherit
+    # a caller's exact-cash traps or its rounding mode.
+    with localcontext(Context(prec=96, rounding=ROUND_HALF_EVEN)):
         price = Decimal(str(value)) * factor.denominator / factor.numerator
         return price.quantize(UNIT, rounding=ROUND_HALF_EVEN)
 

@@ -5,6 +5,62 @@ Codex ran these checks on 28 December 2026 using Windows, Python 3.13.5
 and local changes based on `ce15127`. The reviewer maintains the
 [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
+## Retest of the 12 findings on 5614951
+
+Codex ran these developer checks on 29 December 2026 using Windows and
+Python 3.13.5. The [regressions](tests/test_r5.py) cover all 12 findings.
+The [historical checks](tests/historical_audit.py) use local market inputs.
+
+| Finding | Change |
+| --- | --- |
+| H1 | A late demerger checks holdings immediately before its ex-date. Unresolved exposure stops the run on disclosure, including after an apparent exit. |
+| H2 | After replay, pending changes are checked again before a strategy sees restored holdings or account equity. |
+| M1 | The lab ranks exact balance changes from starting cash and breaks true ties by earliest session. |
+| M2 | The lab stages all three files together and refuses to replace a nonempty directory. |
+| M3 | Trade outcomes retain ledger precision. Returns use the balance difference first and CAGR retains extra precision. |
+| M4 | Study format v2 adds daily Sharpe bounds and closing weight turnover. The verifier recomputes both from reconstructed balances and holdings. |
+| L1 | Intraday mode requires a boolean. Targets must be whole shares within the position limit before funding. |
+| L2 | Adjusted prices round in a separate decimal context. |
+| L3 | The real lab rejects warm-up dates. |
+| L4 | Snapshots expose detached, immutable positions. |
+| L5 | Direct dividend inputs must be positive and finite in the ledger and verifier. |
+| L6 | The documented order matches execution. Sell larger quantities first, buy smaller quantities first and break ties alphabetically. |
+
+### Retest results
+
+- All 757 repository tests passed, including 201 backtester tests and 42
+  new cases. The separate 46-case suite passed with the documented rule
+  rejecting a closed Saturday ex-date. The archived test expected a rollover.
+- The randomized accounting comparison covered 3,000 simulations, 39,435
+  fills and 8,661 partial exits. The historical lab screen covered 69,235
+  windows. All 327 flagged observations matched exact changes on replay,
+  including six date corrections and two direction corrections.
+- Three fresh studies with hash seeds 91, 702 and 3091 passed verification.
+  All 51 files matched byte for byte across runs. Relative to the v1 study,
+  the summary, six equity files and two period files changed. Existing return
+  differences were below 10^-25. Trades, rejections and balances matched.
+- Independent calculations matched 74,460 signals, 362,156 intraday fills
+  and all 345 standard cash rejections. The standard account ended at
+  INR 236,345.01. The 60-stock overnight reconstruction matched 1,241
+  sessions and ten claim legs, ending at a modeled INR 1,207,963.64.
+  The [valuation assumptions](SETTLEMENTS.md) still apply.
+
+### Daily research metrics
+
+The [report definitions](README.md#reading-the-report) use 1,241 daily
+returns and a normal approximation. All five intraday strategies finish
+each session in cash, so closing stock weights hide their trading volume.
+The gross turnover measure remains available separately.
+
+| Strategy | Daily Sharpe | Approximate 95% interval | Mean daily weight turnover |
+| --- | ---: | ---: | ---: |
+| Standard | −0.28819 | −0.34497 to −0.23141 | 0 |
+| All eligible | −0.26199 | −0.31858 to −0.20541 | 0 |
+| Zero fees | −0.08752 | −0.14327 to −0.03178 | 0 |
+| Double fees | −0.43666 | −0.49489 to −0.37843 | 0 |
+| Five basis points slippage | −0.37182 | −0.42935 to −0.31429 | 0 |
+| INFY overnight price | −0.06167 | −0.11736 to −0.00598 | 0.00140250 |
+
 ## Follow-up to the audit of 41a9e3c
 
 See the [developer retest](DEVELOPER_REVIEW.md).

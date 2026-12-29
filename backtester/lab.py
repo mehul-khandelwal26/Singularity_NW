@@ -4,7 +4,9 @@ import csv
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from data.cleaning import EVALUATION
 from .portfolio import Portfolio, amount, precision
 
 PRACTICE = Path(__file__).with_name("practice")
@@ -31,17 +33,24 @@ def read_prices(path):
 
 @precision()
 def exercise(path, *, cash=1000, shares=5, buy=2, sell=5, fee_rate="0.001"):
+    return _calculate(path, cash, shares, buy, sell, fee_rate)[0]
+
+
+@precision(128)
+def _calculate(path, cash, shares, buy, sell, fee_rate):
     if (any(type(n) is not int for n in (buy, sell, shares))
             or not 1 <= buy < sell <= 5 or shares <= 0):
         raise ValueError("Expected positive shares and 1 <= buy < sell <= 5")
     account = Portfolio(cash, fee_rate)
     prices = read_prices(path)
     lines = []
+    balances = [account.cash]
     previous = None
     for i, (day, opening, close) in enumerate(prices, 1):
         delta = shares if i == buy else -shares if i == sell else 0
         fee = account.trade("LAB", delta, opening) if delta else Decimal(0)
         equity = account.equity({"LAB": close})
+        balances.append(equity)
         change = "NA NA"
         if previous is not None:
             ratio = close / previous
@@ -49,11 +58,13 @@ def exercise(path, *, cash=1000, shares=5, buy=2, sell=5, fee_rate="0.001"):
         lines.append(f"{day} {delta} {account.quantity('LAB')} {fee:.2f} "
                      f"{account.cash:.2f} {equity:.2f} {change}")
         previous = close
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n", balances
 
 
-@precision()
+@precision(128)
 def real_lab(market, ticker, start, end, folder):
+    if start < EVALUATION:
+        raise ValueError("Warm-up dates cannot be traded")
     dates = market.sessions(start, end)
     if len(dates) != 5:
         raise ValueError("Select five consecutive trading sessions")
@@ -69,13 +80,29 @@ def real_lab(market, ticker, start, end, folder):
                    or market.status(ticker, b["date"])["distribution_reset"]
                    for b in prices)):
         raise ValueError("Choose five tradable EQ sessions without a share change")
-    folder.mkdir(parents=True, exist_ok=True)
+    # Stage all three files on the destination volume. Never reuse a
+    # previous hand-in or publish a partial result on a failed calculation.
+    folder = Path(folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=folder.parent) as tmp:
+        staged = Path(tmp) / "result"
+        staged.mkdir()
+        output = _publish_lab(staged, prices, ticker, dates)
+        if folder.exists():
+            if folder.is_symlink() or not folder.is_dir() or any(folder.iterdir()):
+                raise ValueError("Use a fresh lab output directory")
+            folder.rmdir()
+        staged.rename(folder)
+    return output
+
+
+def _publish_lab(folder, prices, ticker, dates):
     path = folder / "lab_prices.csv"
     with path.open("w", newline="", encoding="utf8") as file:
         writer = csv.writer(file)
         writer.writerow(["date", "open", "close"])
         writer.writerows((b["date"], b["open"], b["close"]) for b in prices)
-    output = exercise(path, cash=100000, shares=10, buy=1, sell=4)
+    output, balances = _calculate(path, 100000, 10, 1, 4, "0.001")
     b, s = amount(prices[0]["open"]), amount(prices[3]["open"])
     fees = Decimal("0.01") * (b+s)
     expected = 100000 + 10*(s-b) - fees
@@ -85,9 +112,9 @@ def real_lab(market, ticker, start, end, folder):
     values = read_prices(path)
     changes = [(values[i][2]/values[i-1][2]-1, dates[i]) for i in range(1, 5)]
     move, day = max(changes, key=lambda pair: abs(pair[0]))
-    equity = [Decimal(line.split()[5]) for line in output.splitlines()]
-    diff, i = max(((value - (equity[i-1] if i else 100000), i)
-                   for i, value in enumerate(equity)), key=lambda x: abs(x[0]))
+    # Keep the earliest session in an exact tie. Round only for display.
+    diff, i = max(((value - balances[i], i) for i, value in enumerate(balances[1:])),
+                  key=lambda x: abs(x[0]))
     reason = {0: "bought ten shares at the open and paid the buy fee",
               3: "sold ten shares at the open and paid the sale fee"}.get(
                   i, "held ten shares as the close moved")
@@ -102,11 +129,12 @@ def real_lab(market, ticker, start, end, folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--real", metavar="TICKER")
+    parser.add_argument("--output", type=Path, default=Path("build/lab"))
     parser.add_argument("--start", type=date.fromisoformat, default=date(2026, 12, 14))
     parser.add_argument("--end", type=date.fromisoformat, default=date(2026, 12, 18))
     args = parser.parse_args()
     if args.real:
         from data.market import load
-        print(real_lab(load(), args.real, args.start, args.end, Path("build/lab")), end="")
+        print(real_lab(load(), args.real, args.start, args.end, args.output), end="")
     else:
         print(exercise(PRACTICE / "lab_prices.csv"), end="")

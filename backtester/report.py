@@ -6,14 +6,10 @@ from statistics import mean, stdev
 from .portfolio import precision
 
 
-@precision()
-def summarize(result):
-    days = result.days
-    returns = [row.daily_return for row in days]
-    volatility = stdev(returns) if len(days) > 1 else None
-    elapsed = (days[-1].day - days[0].day).days
+@precision(128)
+def _trade_totals(result):
     # A closed trade spans the first purchase through the final sale per ticker.
-    positions = {row.day: row.positions for row in days}
+    positions = {row.day: row.positions for row in result.days}
     flows = {}
     profits = []
     turnover = Decimal(0)
@@ -24,16 +20,54 @@ def summarize(result):
         flows[symbol] = flows.get(symbol, 0) - value - fill.fee
         if fill.shares < 0 and symbol not in positions[fill.day]:
             profits.append(flows.pop(symbol))
+    return turnover, profits
+
+
+@precision()
+def weight_changes(days):
+    """Half the L1 distance between closing stock weights, starting in cash."""
+    prior = {}
+    changes = []
+    for row in days:
+        weights = {s: p.shares * row.closes[s] / row.equity for s, p in row.positions.items()}
+        change = sum((abs(weights.get(s, 0) - prior.get(s, 0))
+                      for s in sorted(weights.keys() | prior.keys())), Decimal(0))
+        changes.append(change / 2)
+        prior = weights
+    return changes
+
+
+@precision(160)
+def _growth(final, initial, elapsed):
+    return (final / initial) ** (Decimal("365.25") / elapsed) - 1
+
+
+@precision()
+def summarize(result):
+    days = result.days
+    returns = [row.daily_return for row in days]
+    volatility = stdev(returns) if len(days) > 1 else None
+    sharpe = mean(returns) / volatility if volatility else None
+    low = high = None
+    if sharpe is not None:
+        # Maths Primer section 7, normal approximation in daily units.
+        width = Decimal("1.96") * ((1 + sharpe**2 / 2) / len(days)).sqrt()
+        low, high = sharpe - width, sharpe + width
+    elapsed = (days[-1].day - days[0].day).days
+    turnover, profits = _trade_totals(result)
     return {
         "total_return": result.total_return,
         "max_drawdown": result.max_drawdown,
         "fees": days[-1].fees,
         "daily_volatility": volatility,
-        "daily_sharpe": mean(returns) / volatility if volatility else None,
+        "daily_sharpe": sharpe,
+        "daily_sharpe_low95": low,
+        "daily_sharpe_high95": high,
+        "mean_weight_turnover": mean(weight_changes(days)),
         "turnover": turnover / mean(row.equity for row in days),
         "closed_trades": len(profits),
         "win_rate": Decimal(sum(p > 0 for p in profits)) / len(profits) if profits else None,
-        "cagr": ((1 + result.total_return) ** (Decimal("365.25") / elapsed) - 1
+        "cagr": (+_growth(days[-1].equity, result.initial_cash, elapsed)
                  if elapsed >= 730 else None),
     }
 
@@ -43,10 +77,10 @@ def export(result, folder):
     with (folder / "equity.csv").open("w", newline="", encoding="utf8") as file:
         writer = csv.writer(file)
         writer.writerow(["date", "cash", "equity", "realized", "unrealized",
-                         "fees", "daily_return", "drawdown"])
-        for row in result.days:
+                         "fees", "daily_return", "drawdown", "weight_turnover"])
+        for row, change in zip(result.days, weight_changes(result.days), strict=True):
             writer.writerow([row.day, row.cash, row.equity, row.realized, row.unrealized,
-                             row.fees, row.daily_return, row.drawdown])
+                             row.fees, row.daily_return, row.drawdown, change])
     with (folder / "trades.csv").open("w", newline="", encoding="utf8") as file:
         writer = csv.writer(file)
         writer.writerow(["date", "ticker", "signed_shares", "price", "fee", "session"])

@@ -10,7 +10,7 @@ from typing import Mapping
 
 from data.cleaning import EVALUATION
 from data.share_basis import PendingAdjustment
-from .portfolio import Portfolio, Position, amount, number_of, precision
+from .portfolio import MAX_SHARES, Portfolio, Position, amount, number_of, precision
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class Rejection:
     reason: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Snapshot:
     day: date
     closes: Mapping[str, Decimal]
@@ -55,7 +55,7 @@ class Result:
     @property
     @precision()
     def total_return(self):
-        return self.days[-1].equity / self.initial_cash - 1
+        return (self.days[-1].equity - self.initial_cash) / self.initial_cash
 
     @property
     def max_drawdown(self):
@@ -76,7 +76,7 @@ def _snapshot(account, day, closes, previous, peak):
 
 @precision()
 def _ratios(equity, previous, peak):
-    return equity / previous - 1, (peak - equity) / peak
+    return (equity - previous) / previous, (peak - equity) / peak
 
 
 def _history_changes(market, ticker, start, days):
@@ -128,7 +128,7 @@ def _confirmed_changes(market, first_held, days, applied, final):
     return changes, pending
 
 
-def _replay(market, days, trades, initial, fee_rate, changes, disputed):
+def _replay(days, trades, initial, fee_rate, changes, disputed):
     """Rebuild the live ledger and report from actual fills, never rerun a decision."""
     fills = defaultdict(list)
     for trade in trades:
@@ -140,8 +140,6 @@ def _replay(market, days, trades, initial, fee_rate, changes, disputed):
         for ticker in account.positions:
             if (ticker, row.day) in disputed:
                 raise PendingAdjustment(f"Disputed share change for {ticker} on {row.day}")
-            if market.status(ticker, row.day)["distribution_reset"]:
-                raise ValueError(f"Unresolved distribution for {ticker} on {row.day}")
             factor = changes.get(ticker, {}).get(row.day)
             if factor is not None:
                 account.change_units(ticker, factor)
@@ -162,6 +160,8 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     """decide(snapshot) returns next-open target quantities. Omitted names hold."""
     if start < EVALUATION:
         raise ValueError("Warm-up dates cannot be traded")
+    if type(intraday) is not bool:
+        raise ValueError("intraday must be a boolean")
     symbols = tuple(tickers)
     if not symbols or len(set(symbols)) != len(symbols) or set(symbols) - set(market.universe):
         raise ValueError("Select distinct tickers from the market universe")
@@ -172,7 +172,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     def validated(targets):
         targets = dict(targets)
         for symbol, target in targets.items():
-            if symbol not in symbols or type(target) is not int or target < 0:
+            if symbol not in symbols or type(target) is not int or not 0 <= target <= MAX_SHARES:
                 raise ValueError(f"Invalid target for {symbol}")
         return targets
 
@@ -185,6 +185,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     initial = peak = previous = account.cash
     days, trades, rejected = [], [], []
     first_held, applied, withdrawn = {}, {}, set()
+    distributions = set()
     # Only precommitted orders can fill before the first close.
     targets = validated({} if initial_targets is None else initial_targets)
     for day in sessions:
@@ -247,8 +248,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
         for symbol in overnight:
             first_held.setdefault(symbol, days[-1].day)
             status = market.status(symbol, day)
-            if status["distribution_reset"] or (
-                    status["pending_adjustment"] and not callable(getattr(market, "share_changes", None))):
+            if status["pending_adjustment"] and not callable(getattr(market, "share_changes", None)):
                 raise ValueError(f"Corporate action requires review for {symbol} on {day}")
             window = market.history(symbol, days[-1].day, as_of=day, adjusted=True)
             if len(window) != 2 or window[0]["factor"] != 1:
@@ -268,8 +268,19 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                 if not factors.keys() <= session_set:
                     raise ValueError(f"Non-session share change for {symbol}")
             if changes != applied:
-                account, days, peak = _replay(market, days, trades, initial, fee_rate, changes, withdrawn)
+                account, days, peak = _replay(days, trades, initial, fee_rate, changes, withdrawn)
                 applied = changes
+            # A disclosure resets the signal window today, but the claim
+            # belongs to holders immediately before the actual ex-date.
+            for symbol in first_held:
+                status = market.status(symbol, day)
+                if status["distribution_reset"]:
+                    for ex in status.get("distribution_ex_dates", (day,)):
+                        if first_held[symbol] < ex <= day:
+                            distributions.add((symbol, ex))
+            for symbol, ex in sorted(distributions):
+                if symbol in days[bisect_left(sessions, ex) - 1].positions:
+                    raise ValueError(f"Unresolved distribution for {symbol} on {ex}")
             # A sale at the ex-date open still leaves an entitlement. An exit
             # before that date does not. Test the replayed prior close because
             # an earlier confirmed split may have restored a hidden position.
@@ -277,7 +288,8 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                 if ex not in session_set:
                     raise ValueError(f"Non-session share change for {ticker} on {ex}")
                 prior = days[bisect_left(sessions, ex) - 1]
-                if ticker in prior.positions and (final or ticker in overnight or (ticker, ex) in withdrawn):
+                if ticker in prior.positions and (final or ticker in overnight or
+                                                   account.quantity(ticker) or (ticker, ex) in withdrawn):
                     raise PendingAdjustment(f"Unconfirmed share change for {ticker} on {ex}")
         previous = days[-1].equity
         peak = max(peak, previous)

@@ -12,7 +12,7 @@ from data.share_basis import PendingAdjustment
 from .engine import simulate
 from .hold import catalogue, hold, validate_boundaries, write_table
 from .overnight import resolve
-from .portfolio import precision
+from .portfolio import amount, precision
 from .report import chart, export, summarize
 
 CASH = 1000000
@@ -73,7 +73,7 @@ def periods(result):
         rows = [row for row in result.days if start <= row.day.year <= stop]
         if rows:
             yield (label, rows[0].day, rows[-1].day, len(rows), previous,
-                   rows[-1].equity, rows[-1].equity / previous - 1)
+                   rows[-1].equity, (rows[-1].equity - previous) / previous)
             previous = rows[-1].equity
 
 
@@ -90,7 +90,7 @@ def dividend_report(result, events, folder):
             if ticker in previous:
                 if kind != "dividend":
                     raise ValueError(f"Unresolved overnight event {source}")
-                credit += previous[ticker].shares * terms
+                credit += previous[ticker].shares * amount(terms)
         total += credit
         rows.append((day.day, day.equity, credit, total, day.equity + total))
         previous = day.positions
@@ -109,7 +109,7 @@ def run(market, folder):
     write_table(folder / "signals.csv", "decision_date execution_date ticker target",
                 ((day, fill, s, row[s]) for (day, row), fill in zip(orders.items(), sessions, strict=True)
                  for s in symbols))
-    report = dict(schema=1, first=sessions[0], last=sessions[-1], sessions=len(sessions),
+    report = dict(schema=2, first=sessions[0], last=sessions[-1], sessions=len(sessions),
                   symbols=len(symbols), cash=CASH, shares=SHARES,
                   unavailable=sum(v is None for row in orders.values() for v in row.values()))
     events = catalogue()

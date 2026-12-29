@@ -1,4 +1,4 @@
-"""Closed study format v1. JSON counts are integers, money and ratios are strings."""
+"""Closed study format v2. JSON counts are integers, money and ratios are strings."""
 import csv
 import json
 import re
@@ -17,7 +17,7 @@ STRATEGY = {
     "trades": "date ticker signed_shares price fee session",
     "rejected": "date ticker signed_shares reason",
     "periods": "period first last sessions initial final return",
-    "equity": "date cash equity realized unrealized fees daily_return drawdown",
+    "equity": "date cash equity realized unrealized fees daily_return drawdown weight_turnover",
 }
 BASKET = {
     "entries": "date ticker shares price fee",
@@ -88,7 +88,7 @@ def summary(path):
     counts = "schema sessions symbols cash shares unavailable".split()
     fields(data, [*counts, "first", "last", *SCENARIOS, "overnight_infy",
                   *BASKETS, "overnight_all"], "summary")
-    if any(type(data[k]) is not int for k in counts) or data["schema"] != 1:
+    if any(type(data[k]) is not int for k in counts) or data["schema"] != 2:
         raise ValueError("Invalid study parameters or schema version")
     for name in (*SCENARIOS, "overnight_infy", *BASKETS, "overnight_all"):
         obj = data[name]
@@ -103,7 +103,7 @@ def summary(path):
         else:
             counts = "closed_trades fills rejected tickers_filled"
             values = ("total_return max_drawdown fees daily_volatility daily_sharpe "
-                      "turnover win_rate cagr final")
+                      "daily_sharpe_low95 daily_sharpe_high95 mean_weight_turnover turnover win_rate cagr final")
             if name == "overnight_infy":
                 values += " dividends gross_final"
         fields(obj, (counts + " " + values).split(), name)
@@ -114,7 +114,8 @@ def summary(path):
             if k == "gap_marks":
                 if type(obj[k]) is not dict or any(type(n) is not int for n in obj[k].values()):
                     raise ValueError("Invalid gap counts")
-            elif obj[k] is None and k not in ("final", "win_rate", "daily_sharpe", "cagr", "daily_volatility"):
+            elif obj[k] is None and k not in ("final", "win_rate", "daily_sharpe", "cagr", "daily_volatility",
+                                             "daily_sharpe_low95", "daily_sharpe_high95"):
                 raise ValueError(f"Unexpected null {name}.{k}")
             elif k != "basis" and obj[k] is not None and not decimal_string(obj[k]):
                 raise ValueError(f"Invalid decimal {name}.{k}")
