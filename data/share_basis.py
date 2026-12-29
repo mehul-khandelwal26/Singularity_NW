@@ -21,6 +21,10 @@ def visible_from(day, announcement):
 class PendingAdjustment(ValueError):
     """A simulation lookback crosses a change without sufficient evidence."""
 
+    def __init__(self, message, *, changes=None):
+        super().__init__(message)
+        self.changes = changes
+
 
 def verified_factor(event):
     if (event["eligible"] != "True" or event["status"] != "ready"
@@ -177,7 +181,8 @@ class ShareBasis:
             if ex <= day:
                 continue
             if available is None or available > as_of:
-                raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}")
+                raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}",
+                                        changes=self.changes_as_of(security_id, as_of=as_of))
             factor *= self._multipliers[security_id][ex]
         return factor
 

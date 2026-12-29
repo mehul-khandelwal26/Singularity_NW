@@ -38,13 +38,18 @@ def fraction_rate(origin, leg, day, bars):
     return None, "floating fraction"
 
 
+@precision(128, exact=True)
 def supplementary_income(events):
     """Use the checked NSE export for recipients outside the frozen universe."""
     payouts = defaultdict(dict)
+    seen = set()
     for day, items in events.items():
-        for ticker, kind, value, _ in items:
+        for ticker, kind, value, source in items:
             if ticker == "LTI" and kind == "dividend":
-                payouts[day]["LTI"] = payouts[day].get("LTI", ZERO) + value
+                if not isinstance(source, str) or not source.strip() or source in seen:
+                    raise ValueError(f"Repeated event or missing dividend source {source}")
+                seen.add(source)
+                payouts[day]["LTI"] = payouts[day].get("LTI", ZERO) + amount(value)
     data = verified(actions.NSE, 836111, actions.NSE_SHA256)
     names = {leg.ticker for scheme in SCHEMES if scheme.origin in
              ("RELIANCE", "TATACOFFEE", "TV18BRDCST", "TATAMOTORS", "VEDL")
@@ -98,6 +103,11 @@ def get_legs(claims):
 
 
 @precision()
+def _fraction_value(rate, fraction):
+    return rate * fraction.numerator / fraction.denominator
+
+
+@precision(128)
 def value_claims(days, legs, markets, payouts, folder):
     """Mark whole claims by ISIN. Treat an unlisted distribution as one bundle."""
     daily = defaultdict(lambda: [ZERO, ZERO, ZERO, ZERO])
@@ -134,12 +144,13 @@ def value_claims(days, legs, markets, payouts, folder):
             price = amount(bar["close"])
             rate, method = (fraction_rate(origin, leg.leg_id, day, bars)
                             if fraction else (None, "whole only"))
-            proceeds = (price if rate is None else rate) * fraction.numerator / fraction.denominator
+            proceeds = _fraction_value(price if rate is None else rate, fraction)
             units_value = price * whole
             daily[day][0] += units_value
             daily[day][1] += proceeds
-            dividend = payouts.get(day, {}).get(leg.ticker, ZERO)
-            if dividend and whole and day > start:
+            payments = payouts.get(day, {})
+            if leg.ticker in payments and whole and day > start:
+                dividend = amount(payments[leg.ticker])
                 income += whole * dividend
                 income_rows.append((day, origin, leg.isin, whole, dividend, whole*dividend))
             rows.append((day, origin, key, leg.leg_id, leg.isin, whole, fraction, price,
@@ -175,7 +186,7 @@ def mark_origin(row, day, previous, other):
     return price, source, day
 
 
-@precision()
+@precision(128)
 @publication()
 def resolve(folder, events, initial):
     """Overlay marks on the strict audit. Keep its blanks for reconciliation."""
@@ -209,16 +220,16 @@ def resolve(folder, events, initial):
         if row["equity"] and equity != D(row["equity"]):
             raise ValueError(f"Strict valuation mismatch on {day}")
         peak = max(peak, equity)
-        fall = 1 - equity / peak
+        fall = (peak - equity) / peak
         drawdown = max(drawdown, fall)
         daily.append((day, cash, frozen[day], dividends, whole, fractions, pending, income,
-                      stale[day], equity, equity / previous_equity - 1, fall))
+                      stale[day], equity, (equity - previous_equity) / previous_equity, fall))
         previous_equity = equity
     write_table(folder / "modeled_equity.csv",
                 "date cash originals dividends whole fractions prelisting income stale_in_originals "
                 "equity daily_return drawdown", daily)
     return dict(basis="modeled economic value, not confirmed settlement",
-                sessions=len(days), final=equity, total_return=equity / D(initial)-1,
+                sessions=len(days), final=equity, total_return=(equity - D(initial)) / D(initial),
                 max_drawdown=drawdown, recipient_income=income, fractions=fractions,
                 ending_excluding_fractions_and_stale=equity-fractions-stale[day],
                 ending_whole_value=whole, stale_at_end=stale[day], gap_marks=dict(counts),

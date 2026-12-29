@@ -1,7 +1,7 @@
 """Daily close decisions, next-session open execution and close valuation."""
 from bisect import bisect_left
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from fractions import Fraction
@@ -74,9 +74,15 @@ def _snapshot(account, day, closes, previous, peak):
                     daily_return, drawdown)
 
 
-@precision()
+@precision(272)
 def _ratios(equity, previous, peak):
-    return (equity - previous) / previous, (peak - equity) / peak
+    # Distinct ratios of 128-digit balances may agree to over 250 digits.
+    return (equity - previous) / previous, _drawdown(equity, peak)
+
+
+@precision()
+def _drawdown(equity, peak):
+    return (peak - equity) / peak
 
 
 def _history_changes(market, ticker, start, days):
@@ -95,29 +101,31 @@ def _history_changes(market, ticker, start, days):
     return changes
 
 
-def _confirmed_changes(market, first_held, days, applied, final):
+def _confirmed_changes(market, first_held, days, applied):
     """Keep watching apparently closed positions without reading future notices."""
     day = days[-1].day
     changes = {}
     pending = set()
     for ticker, start in first_held.items():
         if callable(getattr(market, "share_changes", None)):
-            factors = {}
-            for ex, factor in market.share_changes(ticker, as_of=day).items():
-                if not start < ex <= day:
-                    continue
-                if factor is None:
-                    pending.add((ticker, ex))
-                else:
-                    factors[ex] = factor
+            boundaries = market.share_changes(ticker, as_of=day)
         else:
-            # Older feeds only expose factor changes via their adjusted bars.
+            # A blocked lookback can conceal a different confirmed change.
+            # Only continue if the adapter supplies every disclosed boundary.
             try:
-                factors = _history_changes(market, ticker, start, days)
-            except PendingAdjustment:
-                if final:
+                boundaries = _history_changes(market, ticker, start, days)
+            except PendingAdjustment as exc:
+                if not exc.changes or None not in exc.changes.values():
                     raise
-                factors = applied.get(ticker, {})
+                boundaries = exc.changes
+        factors = {}
+        for ex, factor in boundaries.items():
+            if not start < ex <= day:
+                continue
+            if factor is None:
+                pending.add((ticker, ex))
+            else:
+                factors[ex] = factor
         # Withdrawn or revised terms need an exposure check after earlier
         # corrections have been replayed, even if the notice disappeared.
         for ex, old in applied.get(ticker, {}).items():
@@ -259,7 +267,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
         # this close's decision and subsequent orders, even after an apparent exit.
         if first_held:
             final = day == sessions[-1]
-            changes, pending = _confirmed_changes(market, first_held, days, applied, final)
+            changes, pending = _confirmed_changes(market, first_held, days, applied)
             withdrawn.update((s, ex) for s, ex in pending if ex in applied.get(s, {}))
             # A vanished notice may become relevant on a later replay if an
             # earlier confirmation restores shares. Retain the dispute.
@@ -274,10 +282,13 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
             # belongs to holders immediately before the actual ex-date.
             for symbol in first_held:
                 status = market.status(symbol, day)
-                if status["distribution_reset"]:
-                    for ex in status.get("distribution_ex_dates", (day,)):
-                        if first_held[symbol] < ex <= day:
-                            distributions.add((symbol, ex))
+                dates = status.get("distribution_ex_dates", ())
+                if (not isinstance(dates, (tuple, list))
+                        or bool(dates) != status["distribution_reset"]
+                        or any(type(ex) is not date or ex > day or
+                               (ex >= sessions[0] and ex not in session_set) for ex in dates)):
+                    raise ValueError(f"Missing or invalid distribution dates for {symbol} on {day}")
+                distributions.update((symbol, ex) for ex in dates if first_held[symbol] < ex)
             for symbol, ex in sorted(distributions):
                 if symbol in days[bisect_left(sessions, ex) - 1].positions:
                     raise ValueError(f"Unresolved distribution for {symbol} on {ex}")
@@ -294,5 +305,10 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
         previous = days[-1].equity
         peak = max(peak, previous)
         if day != sessions[-1]:
-            targets = validated(decide(days[-1]))
+            # The private journal drives later entitlement checks. Never give
+            # callbacks references to its records, even nested frozen ones.
+            row = days[-1]
+            view = replace(row, closes=MappingProxyType(dict(row.closes)),
+                           positions=MappingProxyType({s: replace(p) for s, p in row.positions.items()}))
+            targets = validated(decide(view))
     return Result(initial, tuple(days), tuple(trades), tuple(rejected))

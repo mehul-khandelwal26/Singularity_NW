@@ -1,9 +1,49 @@
 # Backtester findings
 
 Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
-Codex ran these checks on 28 December 2026 using Windows, Python 3.13.5
-and local changes based on `ce15127`. The reviewer maintains the
+The reviewer maintains the
 [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
+
+## Retest of the eight findings on f1c1e9d
+
+Codex ran these developer checks on Windows with Python 3.13.5 on
+29 December 2026. Broader examples showed that five fixes in the earlier
+review still had edge cases. [The new tests](tests/test_reaudit.py)
+exercise all eight reproductions and related cases.
+
+| Finding | Result |
+| --- | --- |
+| N1 | A distribution reset with insufficient date evidence stops valuation. Multiple ex-dates use their own prior holdings. |
+| N2 | History-only feeds can carry each disclosed change with a pending adjustment. An ambiguous history stops the decision instead of reusing stale factors. |
+| N3 | Forced edits to the callback's positions and equity leave the private journal, actual sales and entitlement checks intact. |
+| N4 | Daily returns preserve tiny differences until aggregation. Weight changes subtract exact fractions before rounding. The verifier recomputes risk from balances. |
+| N5 | Gross dividend and modeled basket balances preserve a credit of 10^-40 on a principal of 10^34. |
+| N6 | Invalid successor dividend amounts are rejected before combining components or valuing a payment. |
+| N7 | Basket entry prices are compared directly to source opens. A difference of 10^-28 in either direction fails. Equivalent trailing zeros pass. |
+| N8 | A repeated dividend source is rejected even without exposure. Distinct payments still accrue on the prior closing quantity. |
+
+### Checks and evidence
+
+- 798 repository tests passed, including 242 backtester tests. The 41
+  additions comprise 27 audit cases and [14 allocation cases](tests/test_weights.py).
+  All 242 also passed from a separate source tree without local market data.
+- All 16 earlier reproductions and 46 independent checks with the documented
+  closed-session policy passed. All 18 altered reports were rejected.
+- The independent accounting programs covered 11,000 randomized simulations,
+  50,000 direct transactions and 8,929 changes of share units. Screening 69,235
+  lab windows led to 672 exact replays including all 327 prior examples.
+- Seeds 17, 251 and 2709 reproduced all 51 files byte for byte. Compared
+  with the prior study, only summary.json, hold_all/modeled_equity.csv and
+  overnight_infy/equity.csv changed. Numeric differences were below 10^-20.
+  Independent reconstruction matched 74,460 signals, 362,156 fills, 345
+  standard cash rejections, 1,241 overnight valuations and all ten claim legs.
+  Standard equity ended at INR 236,345.01. The estimated 60-stock basket
+  ended at INR 1,207,963.64. Actual settlement remains unverified.
+- The [new weight comparison](WEIGHTS.md) is a separate experiment. Its
+  selected account lost 97.72%. Recomputing each session from output targets
+  and source quotes matched its fees, trades, skipped orders and equity in
+  both the 30-stock sample and the 60-stock local run. The original five-share
+  experiments remain available for comparison.
 
 ## Retest of the 12 findings on 5614951
 

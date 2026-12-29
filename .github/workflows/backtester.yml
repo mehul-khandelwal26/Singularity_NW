@@ -1,0 +1,32 @@
+name: Backtester
+on:
+  pull_request:
+    paths:
+      - "backtester/**"
+      - "data/**"
+      - ".github/workflows/backtester.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backtester/**"
+      - "data/**"
+      - ".github/workflows/backtester.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: data/requirements.txt
+      - run: python -m pip install -r data/requirements.txt
+      - run: python -m pytest -q backtester/tests

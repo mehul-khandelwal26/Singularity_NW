@@ -119,7 +119,7 @@ def test_overnight_checks_terms_even_when_totals_agree(tmp_path, monkeypatch, fa
     hold(market(), ["A"], DAYS[0], DAYS[1], events, tmp_path, cash=1000)
     for name in ("claim_marks", "gap_marks", "recipient_income"):
         write_table(tmp_path / (name + ".csv"), "date", [])
-    prices = {(str(day), "A"): dict(open=100, close=100) for day in DAYS[:2]}
+    prices = {(str(day), "A"): dict(open="100.000", close=100) for day in DAYS[:2]}
     summary = dict(first=str(DAYS[0]), last=str(DAYS[1]), sessions=2, shares=5,
                    symbols=1, cash=1000, overnight_all=dict(final="1014.50", claims=0))
     path = tmp_path / "modeled_equity.csv"

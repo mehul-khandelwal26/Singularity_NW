@@ -1,5 +1,10 @@
 # Daily portfolio simulator
 
+For daily target weights, see the [Contract 1 runner and research note](WEIGHTS.md).
+The [offline workflow](../.github/workflows/backtester.yml) runs the backtester
+tests on pull requests that affect the backtester or its data dependencies.
+The historical commands below require the licensed local inputs.
+
 Run from the repository root after [building the local dataset](../data/README.md).
 
 ```powershell
@@ -30,7 +35,7 @@ result = simulate(load(), ["RELIANCE"], date(2026, 12, 14),
 print(result.days[-1].equity, result.total_return, result.max_drawdown)
 ```
 
-The callback receives a read-only end-of-day snapshot with raw EQ closes,
+The callback receives a separate read-only end-of-day snapshot with raw EQ closes,
 positions, cash, equity, cumulative fees and profit or loss. It returns
 whole-share targets from 0 through 10^18 for the next session. The engine
 checks the limit before funding and requires a boolean for `intraday`.
@@ -77,6 +82,10 @@ Pending changes that affect a holding prevent a final valuation. Pending
 changes during a period with no exposure do not block the report.
 After a replay the engine rechecks restored holdings against other pending
 changes before calling the strategy, including when it has already re-entered.
+An older adjusted-history provider must return every disclosed boundary on
+an ambiguous lookback via `PendingAdjustment.changes`. If it cannot, the
+engine stops before the next decision. The strategy receives copies of the
+snapshot and its positions. The journal stays private for later replay.
 
 A disclosed demerger resets the signal window when it becomes known and
 effective. The coverage field `distribution_ex_dates` identifies the actual
@@ -85,6 +94,9 @@ these dates from the matching portfolio catalogue. A holding at the close
 before the ex-date stops the price-only simulation on disclosure, even if
 sold at the ex-open. Buying at the ex-open creates no such claim. Later
 replays also check earlier disclosures for newly restored exposure.
+Missing, empty, future or invalid reset dates stop valuation when the
+account has an ownership history. The disclosure date cannot stand in for
+an unknown ex-date.
 
 ## Reading the report
 
@@ -137,8 +149,9 @@ copies to test coordinated errors and leaves the original study alone.
 contains signals.csv, summary.json with integer schema version 2, and
 equity.svg. The study draws the SVG. Verification reads the files and compares
 the chart with the validated balances. A failed check writes no replacement.
-Older studies lack the interval and weight fields. Generate a fresh study
-before using this verifier.
+Regenerate older studies before verification. The v2 columns remain the
+same, but higher precision changes some reported ratios and modeled totals.
+Standalone unversioned basket checks retain the older 28-digit ratio format.
 
 Each of five intraday scenarios and overnight_infy includes trades, rejections,
 equity and periods. INFY also includes income. Each of three baskets includes
@@ -168,9 +181,11 @@ full exit. Inputs allow at most 40 decimal places and an adjusted exponent
 through 40. Trades and positions are limited to 10^18 shares. Intermediate
 values must also fit. Closed-trade cash flows retain 128 digits. Return
 calculations divide the balance difference by the starting value. CAGR uses
-160 digits before rounding. Ratios and callbacks use a separate 28-digit
-context. Adjusted prices round independently to 18 places. Display rounding
-never changes buying power.
+160 digits before rounding. Daily returns retain 272 digits internally
+before statistics are computed. The strategy CSV rounds daily returns to
+28 digits. Weight differences use exact fractions. Overnight gross totals
+and modeled ratios use 128 digits. Adjusted prices round independently to
+18 places. Display rounding never changes buying power.
 
 The exchange calendar determines valid sessions, including special weekends.
 An in-range trading ex-date or normalized portfolio boundary on a closed
@@ -241,7 +256,8 @@ selected retrospectively to exercise accounting and carries selection bias.
 
 ## Week 1 Guide 01
 
-Arush Agrawal wrote the exercise with Codex assistance. See the
+Arush Agrawal wrote the exercise with Codex assistance. Independent
+validation of this revision is pending. See the
 [practice results](FINDINGS.md#week-1-portfolio-exercise) and the
 [PR #3 review](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 

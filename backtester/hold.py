@@ -55,9 +55,17 @@ def write_table(path, header, rows):
 
 def validate_boundaries(events, days):
     sessions = set(days)
+    seen = set()
     for day, terms in events.items():
         if days[0] <= day <= days[-1] and terms and day not in sessions:
             raise ValueError(f"Non-session trading boundary {day}")
+        if day in sessions:
+            for _, kind, value, source in terms:
+                if kind == "dividend":
+                    if not isinstance(source, str) or not source.strip() or source in seen:
+                        raise ValueError(f"Repeated event or missing dividend source {source}")
+                    seen.add(source)
+                    amount(value)
 
 
 @precision(128, exact=True)

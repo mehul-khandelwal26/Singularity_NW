@@ -105,6 +105,7 @@ def check_periods(folder, days, balances, initial):
                 f"Incorrect period {folder.name} {expected[0]}")
 
 
+@precision()
 def check_claim_price(item, scheme, leg, when, markets):
     """Check reported values against source quotes and the stated fraction policy."""
     bars = markets[leg.isin]
@@ -128,7 +129,12 @@ def check_claim_price(item, scheme, leg, when, markets):
             and item["method"] == method, f"Invalid claim price for {leg.isin} on {when}")
 
 
-def risk_metrics(returns, final, initial, elapsed):
+def risk_metrics(balances, initial, elapsed):
+    # Reconstruct from the money ledger, independently of rounded CSV returns.
+    final = balances[-1]
+    with localcontext() as ctx:
+        ctx.prec = 272
+        returns = [(v - prev) / prev for v, prev in zip(balances, [initial] + balances[:-1])]
     vol = stdev(returns) if len(returns) > 1 else None
     ratio = mean(returns) / vol if vol else None
     lower = upper = growth = None
@@ -262,7 +268,7 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
         series[folder.name] = [dict(date=d, equity=v) for d, v in zip(days, balances)]
     ledger_metrics(info, dict(total_return=(cash-initial)/initial, max_drawdown=max_drawdown,
                              mean_weight_turnover=D(0), turnover=turnover/mean(balances),
-                             **risk_metrics(returns, cash, initial, elapsed),
+                             **risk_metrics(balances, initial, elapsed),
                              win_rate=D(wins)/filled if filled else None,
                              fills=2*filled, tickers_filled=len(traded)), folder.name, series is not None or "schema" in summary)
     return 2 * filled
@@ -311,6 +317,7 @@ def check_events(day, terms, reported, units, expected):
     return dividend
 
 
+@precision(128)
 def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms=None):
     """Rebuild unit balances and valuation totals independently of hold()."""
     stats = summary["overnight_all"]
@@ -326,9 +333,10 @@ def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms
         day, symbol = row["date"], row["ticker"]
         qty = int(row["shares"])
         require((day, symbol) in prices, f"Unknown holding {symbol} on {day}")
-        value = D(str(prices[day, symbol]["open"])) * qty
+        opening = D(str(prices[day, symbol]["open"]))
+        value = opening * qty
         require(day == days[0] and symbol not in units and qty == summary["shares"]
-                and D(row["fee"]) == value / 1000 and D(row["price"]) * qty == value,
+                and D(row["fee"]) == value / 1000 and D(row["price"]) == opening,
                 f"Bad opening holding {symbol}")
         if full:
             require(symbol in symbols and int(prices[day, symbol]["volume"]) >= qty
@@ -483,11 +491,17 @@ def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms
         fields = "cash originals dividends whole fractions prelisting income".split()
         equity = sum(totals)
         peak = max(peak, equity)
-        fall = 1 - equity / peak
+        fall = (peak - equity) / peak
+        change = (equity - previous) / previous
+        # Unversioned, standalone basket reports used 28-digit quotients.
+        # Keep their ratio contract without rounding any money or unit price.
+        if not full and "schema" not in summary:
+            with localcontext(prec=28):
+                change, fall = equity / previous - 1, 1 - equity / peak
         worst = max(worst, fall)
         require(tuple(D(row[k]) for k in fields) == totals and D(row["equity"]) == equity
                 and D(row["stale_in_originals"]) == stale
-                and D(row["daily_return"]) == equity / previous - 1 and D(row["drawdown"]) == fall,
+                and D(row["daily_return"]) == change and D(row["drawdown"]) == fall,
                 f"Overnight ledger mismatch {day}")
         previous = equity
     require(not any((marks, gaps, claims, payouts, events)), f"Unexpected rows in {folder}")
@@ -508,7 +522,7 @@ def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms
             return
         require(stats["basis"] == "modeled economic value, not confirmed settlement"
                 and stats["gap_marks"] == dict(sources), "Incorrect valuation basis or source counts")
-    ledger_metrics(stats, dict(total_return=equity/initial-1, max_drawdown=worst, sessions=len(days),
+    ledger_metrics(stats, dict(total_return=(equity-initial)/initial, max_drawdown=worst, sessions=len(days),
                               recipient_income=income, fractions=fractions, ending_whole_value=whole,
                               stale_at_end=stale, pending_group_value=pending,
                               ending_excluding_fractions_and_stale=equity-fractions-stale), "overnight_all", full)
@@ -588,7 +602,7 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
     initial = previous = cash = peak = D(1000000)
     cost = realized = fees = gross = income = worst = D(0)
     qty = wins = closed = fills = 0
-    prior_weight = D(0)
+    prior_weight = Fraction(0)
     weight_changes = []
     returns, balances = [], []
     trades = read(folder / "trades.csv")
@@ -635,8 +649,9 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
         worst = max(worst, drawdown)
         balances.append(equity)
         returns.append((equity-previous)/previous)
-        weight = mark / equity
-        weight_changes.append(abs(weight - prior_weight) / 2)
+        weight = Fraction(mark) / Fraction(equity)
+        distance = abs(weight - prior_weight) / 2
+        weight_changes.append(D(distance.numerator) / distance.denominator)
         prior_weight = weight
         previous = equity
         require(row["date"] == day and tuple(map(D, list(row.values())[1:])) ==
@@ -650,7 +665,7 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
     check_metrics(info, dict(final=equity, fees=fees, rejected=0, fills=fills, closed_trades=closed,
                              tickers_filled=int(bool(fills)), win_rate=D(wins)/closed if closed else None,
                              dividends=income, gross_final=equity+income, total_return=(equity-initial)/initial,
-                             **risk_metrics(returns, equity, initial, elapsed),
+                             **risk_metrics(balances, initial, elapsed),
                              mean_weight_turnover=mean(weight_changes),
                              turnover=gross/mean(balances), max_drawdown=worst), "overnight_infy")
 

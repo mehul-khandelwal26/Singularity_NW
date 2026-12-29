@@ -77,7 +77,7 @@ def periods(result):
             previous = rows[-1].equity
 
 
-@precision()
+@precision(128, exact=True)
 def dividend_report(result, events, folder):
     """Gross accrual on overnight units. Never add it to strategy buying power."""
     validate_boundaries(events, [d.day for d in result.days])

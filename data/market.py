@@ -86,7 +86,10 @@ class Market:
         row = self._grid[key, close]
         status = {name: value for name, value in row.items() if name != "security_id"}
         if "distribution_ex_dates" in status:
-            status["distribution_ex_dates"] = tuple(status["distribution_ex_dates"])
+            dates = status["distribution_ex_dates"]
+            if not isinstance(dates, (list, tuple)):
+                raise ValueError(f"Invalid distribution dates for {ticker} on {close}")
+            status["distribution_ex_dates"] = tuple(dates)
         return status
 
     def ready(self, ticker, day, lookback, *, opening=False):

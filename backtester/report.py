@@ -1,6 +1,7 @@
 """Close-to-close account statistics and reproducible local ledgers."""
 import csv
 from decimal import Decimal
+from fractions import Fraction
 from statistics import mean, stdev
 
 from .portfolio import precision
@@ -29,10 +30,11 @@ def weight_changes(days):
     prior = {}
     changes = []
     for row in days:
-        weights = {s: p.shares * row.closes[s] / row.equity for s, p in row.positions.items()}
+        weights = {s: p.shares * Fraction(row.closes[s]) / Fraction(row.equity)
+                   for s, p in row.positions.items()}
         change = sum((abs(weights.get(s, 0) - prior.get(s, 0))
-                      for s in sorted(weights.keys() | prior.keys())), Decimal(0))
-        changes.append(change / 2)
+                      for s in weights.keys() | prior.keys()), Fraction(0))
+        changes.append(Decimal(change.numerator) / (2 * change.denominator))
         prior = weights
     return changes
 
@@ -72,6 +74,7 @@ def summarize(result):
     }
 
 
+@precision()
 def export(result, folder):
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / "equity.csv").open("w", newline="", encoding="utf8") as file:
@@ -80,7 +83,7 @@ def export(result, folder):
                          "fees", "daily_return", "drawdown", "weight_turnover"])
         for row, change in zip(result.days, weight_changes(result.days), strict=True):
             writer.writerow([row.day, row.cash, row.equity, row.realized, row.unrealized,
-                             row.fees, row.daily_return, row.drawdown, change])
+                             row.fees, +row.daily_return, row.drawdown, change])
     with (folder / "trades.csv").open("w", newline="", encoding="utf8") as file:
         writer = csv.writer(file)
         writer.writerow(["date", "ticker", "signed_shares", "price", "fee", "session"])
