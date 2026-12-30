@@ -19,6 +19,18 @@ the final session's open. It needs at least three sessions. The default
 RELIANCE example uses INR 100,000 and five shares over 14–18 December 2026.
 The tests use synthetic prices and need no market downloads.
 
+## Checking the core fixes
+
+Run the split, order, reporting and weight tests without market downloads.
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q backtester/tests/test_review.py backtester/tests/test_extended_review.py backtester/tests/test_weights.py
+```
+
+The [30 December retest](../VALIDATION.md#core-retest-on-30-december-2026)
+covers these cases and the local NSE replay. Reproducing the modeled
+overnight basket also requires the [BSE inputs](SETTLEMENTS.md#local-inputs).
+
 ## Writing a rule
 
 ```python
@@ -65,6 +77,15 @@ positions are valued at that close without an automatic sale.
 - The callback engine measures price returns. Its overnight mode stops at
   unresolved changes. Only the separate retrospective reports below use
   the full action catalogue. They cannot fund trades or affect signals.
+
+### Holding through a split or bonus
+
+If a share change is already disclosed but its factor is still pending on
+the ex-date, `simulate()` stops for an exposed position. Extending the end
+date past confirmation does not resume the run. This affected all seven
+[historical cases tested](../VALIDATION.md#holding-through-a-split-or-bonus-at-cdf12cb).
+The fixed buy-and-hold report uses retrospective terms and can value those
+positions. Intraday trades close before the next session.
 
 ### Late share changes
 
@@ -256,8 +277,7 @@ selected retrospectively to exercise accounting and carries selection bias.
 
 ## Week 1 Guide 01
 
-Arush Agrawal wrote the exercise with Codex assistance. Independent
-validation of this revision is pending. See the
+Arush Agrawal wrote the exercise with Codex assistance. See the
 [practice results](FINDINGS.md#week-1-portfolio-exercise) and the
 [PR #3 review](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 

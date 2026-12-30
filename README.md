@@ -24,9 +24,10 @@ Midcap 150 and Smallcap 250 contributes 20 stocks.
 
 The [Python backtester](backtester/README.md) runs the Week 1 exercises,
 tracks cash and positions, and compares trading costs across the 60 stocks.
-See the [backtester findings](backtester/FINDINGS.md) for the results and
-the limitations on valuing corporate actions. Simulated trades stay separate
-from the price export.
+The [daily weight runner](backtester/WEIGHTS.md) produces next-session
+targets capped at 20% per stock. See the [study results](backtester/FINDINGS.md)
+and the [core retest](VALIDATION.md#core-retest-on-30-december-2026).
+Simulated trades stay separate from the price export.
 
 The target period is 19 December 2020 through 18 December 2026. The first
 year provides indicator history before evaluation starts on

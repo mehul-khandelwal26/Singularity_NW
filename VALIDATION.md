@@ -105,10 +105,10 @@ exercise and call cash flows remain flagged for portfolio review.
 
 ## PR #3 · Daily portfolio backtester · 28 December 2026
 
-**Changes needed.** [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3)
-passes the cash rejection and volume checks (2 and 3). Five findings
-remain open. They affect split handling (1 and 4), same-day dividends (5)
-and report verification (6 and 7). Independent sign-off is pending.
+**All seven original findings passed the 30 December retest.** A separate
+NSE check found a limit on overnight strategies. The callback simulator
+stops if a split or bonus is pending while shares are held. [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3)
+still needs teammate sign-off. The BSE valuation remains unverified locally.
 
 - Developer - Arush Agrawal
 - Reviewer - Mehul Khandelwal (`mehul-khandelwal26`), with Codex assistance
@@ -119,10 +119,66 @@ and report verification (6 and 7). Independent sign-off is pending.
 - Inputs - Synthetic test cases and the local NSE export for 60 stocks.
   The evaluation ran from 20 December 2021 through 18 December 2026.
 
+### Core retest on 30 December 2026
+
+Tested [`cdf12cb`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/cdf12cb98ee422ee6e940b489e0599eea0c920c0).
+All 798 tests passed with `python -B -m pytest -p no:cacheprovider -q`.
+A separate run of [the original cases](backtester/tests/test_review.py),
+[extended cases](backtester/tests/test_extended_review.py) and
+[weight tests](backtester/tests/test_weights.py) passed all 54 tests.
+
+| Finding | Result on this revision |
+| --- | --- |
+| 1. Late split | On confirmation the strategy saw five shares and INR 999.25 in equity. A target of five caused no purchase and ended at INR 949.25. A target of zero sold all five at the next open and ended at INR 999.00. Earlier orders stayed unchanged. |
+| 2. Cash rejections | The verifier rejected the false cash shortage and accepted a genuine shortfall after earlier purchases and slippage. |
+| 3. Trading volume | A five-share round trip failed at volumes of 0, 1, 5 and 9 and filled at 10. |
+| 4. Closed positions | Both historical runs finished with no shares. JUBLFOOD retained INR 99,797.425 through 19 April 2022 and RELIANCE retained INR 99,951.02225 through 28 October 2024. |
+| 5. Same-day events | Both input orders credited INR 15 on five pre-split shares and ended with ten shares and INR 1,015. |
+| 6. Overnight holdings | The verifier rejected a dividend that changed five shares to 500 even when the reported balances matched the inflated holding. |
+| 7. Daily reports | The verifier rejected altered dates, realized and unrealized P&L, daily returns, drawdown and cash on a day without trades. |
+
+**Local NSE replay.** Across 60 stocks and 1,241 sessions, the five intraday
+runs reproduced 362,156 fills and the ending balances in the original
+comparison below. The standard run ended at INR 236,345.01 with 349
+rejections. INFY Rule B ended at INR 993,953.13 including INR 407.50 in
+dividends. The [daily weight runner](backtester/WEIGHTS.md) produced
+74,460 targets. All four ending balances matched the research note to
+the paisa, including INR 22,756.22 for annual selection.
+
+**Scope.** The strict 60-stock basket reproduced 398 events, ten claim
+legs and 1,072 days without a complete valuation. The BSE files were
+unavailable locally. The modeled daily balances and the two-run comparison
+of 51 files remain developer results.
+
+### Holding through a split or bonus at `cdf12cb`
+
+For each of the seven splits and bonuses in the evaluation period, the
+account started with INR 100,000 and bought five shares two sessions before
+the ex-date. The strategy placed no further orders. The run ended five
+sessions after the ex-date, by which time the factor was confirmed in
+the data.
+
+All seven calls to `simulate()` stopped on the ex-date with
+`PendingAdjustment`. This affected JUBLFOOD, MAZDOCK, NAUKRI and COFORGE
+splits and BPCL, RELIANCE and METROPOLIS bonuses. The separate retrospective
+`hold()` calculation completed in all seven cases. Unlike finding 4, the
+account still held shares at the boundary. This is a documented stop.
+A strategy that needs to continue trading through these dates cannot
+complete the run with the current callback engine.
+
+### Additional accounting and timing checks
+
+- Recomputed 3,500 daily balances across 500 synthetic two-stock runs
+  with changing targets, 0.1% fees and 5 bps slippage. Cash and equity
+  matched throughout (seed 491).
+- Changed prices and volume in the final 30 of 120 synthetic sessions
+  for 15 stocks. All 1,350 earlier targets and 360 earlier ledger rows
+  stayed unchanged. Later targets changed as expected (seed 164).
+
 ### Extended review at [`4eb8de2`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/4eb8de26f8fcd11fa65eec3a4695e90c5ad875b4) on 28 December 2026
 
 All 627 tests passed with `python -B -m pytest -q -p no:cacheprovider`.
-Five additional checks reproduced the open findings below. Finding 4 used
+Five additional checks reproduced findings 1 and 4 to 7 on that revision. Finding 4 used
 the local NSE export. The other four used synthetic inputs or deliberately
 altered reports. The verifier tests show which errors can go undetected.
 They do not establish that the published study figures were wrong.
@@ -172,7 +228,7 @@ dividends. The intraday positions closed each day.
 | INFY Rule B | 993,953.13 | 993,953.13 |
 | INFY buy and hold | 997,541.99 | 997,541.99 |
 
-### Findings and retest results
+### Earlier findings and reproduction steps
 
 Findings 1 to 3 cover the original review. Findings 4 to 7 came from the extended review.
 
@@ -198,7 +254,7 @@ never revisited the missing five shares. The account showed a 25% loss
 even after confirmation. The review did not establish whether any
 historical trade crossed a late split in this way.
 
-**Retest — partially fixed.** With fees disabled, the corrected report
+**At `a73ddb6` (partial fix).** With fees disabled, the corrected report
 showed INR 750 in cash and five shares worth INR 250. The original test
 ended on 5 January, the day the split was confirmed. It never checked
 what the strategy would do at the next open.
@@ -218,12 +274,10 @@ already held five. The price fell to INR 40 on 9 January.
 | Final equity (INR) | 949.25 | 899.00 |
 
 The extra purchase cost INR 50.25 in losses and fees. The [engine](backtester/engine.py)
-reconciles holdings only after the last decision. On the next revision,
-check that the strategy sees the corrected position from confirmation
-onward, without changing earlier decisions or fills. A target of five
-should trigger no purchase. A target of zero should sell the remaining five.
+reconciled holdings only after the last decision. The strategy needed the
+corrected position at confirmation to place the next order.
 
-**Still open at `4eb8de2`.** Both targets reproduced the problem.
+**At `4eb8de2`.** Both targets reproduced the problem.
 A target of five left ten shares. A target of zero triggered no sale
 and left five shares in the reconciled account. The callback saw no
 shares on 5 January even though the market had confirmed the split.
@@ -280,10 +334,9 @@ action. Extending only the end date to the ex-date raised `PendingAdjustment`.
 | JUBLFOOD | 12 Apr 2022 | 13 Apr 2022 | 18 Apr 2022 | 99,797.425 | 19 Apr 2022, split |
 | RELIANCE | 23 Oct 2024 | 24 Oct 2024 | 25 Oct 2024 | 99,951.02225 | 28 Oct 2024, bonus |
 
-The [engine](backtester/engine.py) requests adjusted history from the first
-holding through the final close. Check exposure at each action boundary.
-Both runs should retain the cash shown above. Keep checking late notices
-for actions that took effect while shares were held, as in finding 1.
+The [engine](backtester/engine.py) requested adjusted history from the first
+holding through the final close. Neither stock was held on the eve of
+the action, so both accounts should have kept the cash shown above.
 
 #### 5. Reordering same-day events changed dividend income
 
