@@ -1,0 +1,17 @@
+name: Submission smoke test
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  strategy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t nexusweave -f Dockerfile .
+      - run: |
+          docker run --rm --network none --cpus 2 --memory 4g \
+            -v "$PWD/backtester/tests/test_submission.py:/check.py:ro" \
+            nexusweave python /check.py

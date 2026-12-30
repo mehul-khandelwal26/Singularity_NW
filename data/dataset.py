@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+from io import BytesIO
 import os
 import tempfile
 from datetime import date
@@ -10,7 +11,7 @@ from pathlib import Path
 import pyarrow.parquet as pq
 from filelock import FileLock
 
-from . import actions, adjustments, cleaning, portfolio_events, tejhq, universe
+from . import actions, adjustments, cleaning, portfolio_events, snapshot, tejhq, universe
 from .bhavcopy.calendar import FIRST, calendar
 from .share_basis import PRICES, validate_bar
 
@@ -20,12 +21,17 @@ EXPORTS = actions.DATA / "exports"
 
 
 def digest(path):
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+    return hashlib.sha256(snapshot.content(path)).hexdigest()
 
 
 def read_json(path):
-    return json.loads(path.read_text(encoding="utf8"))
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError(f"Duplicate key in {path}")
+        return result
+
+    return json.loads(snapshot.content(path), object_pairs_hook=unique)
 
 
 def checked(root, expected=None, required=()):
@@ -122,8 +128,8 @@ def read_tables(folder, summary):
             or len(members) != summary["securities"]):
         raise ValueError("Invalid universe")
     days = sessions(date.fromisoformat(summary["last"]))
-    bars = pq.read_table(folder / "cleaned_observations.parquet").to_pylist()
-    coverage = pq.read_table(folder / "coverage.parquet").to_pylist()
+    bars = pq.read_table(BytesIO(snapshot.content(folder / "cleaned_observations.parquet"))).to_pylist()
+    coverage = pq.read_table(BytesIO(snapshot.content(folder / "coverage.parquet"))).to_pylist()
     gaps = actions.read(folder / "missing_observations.csv")
     if (len(bars) != summary["observed"] or len(days) != summary["sessions"]
             or len(gaps) != summary["missing"] or len(coverage) != summary["expected"]):

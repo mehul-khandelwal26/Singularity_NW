@@ -15,7 +15,7 @@ from filelock import FileLock
 from . import action_sources as source, security_history as history, tejhq
 from .action_verification import assess, reconcile
 from .action_terms import parse
-from . import hybrid
+from . import hybrid, snapshot
 from .bhavcopy.calendar import FIRST, LAST, calendar
 from .compare import read_nse, RAW
 
@@ -35,7 +35,7 @@ RELATIONS = [
 
 
 def read(path):
-    with path.open(encoding="utf-8-sig", newline="") as stream:
+    with snapshot.text(path) as stream:
         return list(csv.DictReader(stream))
 
 
@@ -105,15 +105,16 @@ def publish(root, tables, summary, *, summary_name="corporate_actions_summary.js
 
 def inputs(members):
     manifest = json.loads((source.ROOT / "manifest.json").read_text())
+    images = {}
     for name, (size, digest) in source.FILES.items():
-        source.verify(source.ROOT / name, size, digest)
+        images[name] = snapshot.verified(source.ROOT / name, size, digest)
         if manifest[name]["revision"] != source.REVISION or manifest[name]["sha256"] != digest:
             raise ValueError("Unexpected source revision or digest")
-    symbols = pq.read_table(source.ROOT / "symbol_history/nse.parquet").to_pylist()
+    symbols = pq.read_table(io.BytesIO(images["symbol_history/nse.parquet"])).to_pylist()
     actions = []
     for year in range(2020, 2027):
         path = source.ROOT / f"actions/nse_{year}.parquet"
-        for pos, item in enumerate(pq.read_table(path).to_pylist(), 1):
+        for pos, item in enumerate(pq.read_table(io.BytesIO(images[f"actions/{path.name}"])).to_pylist(), 1):
             item["source_id"] = f"TejHQ/{path.name}#{pos}"
             actions.append(item)
     candidates, names = source.candidates(members, symbols, actions)

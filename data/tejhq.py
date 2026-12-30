@@ -3,11 +3,11 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 from collections import Counter
 from collections.abc import Iterator
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 import pyarrow as pa
@@ -68,8 +68,9 @@ def verify_file(source, entry):
             raise ValueError(f"Invalid manifest {field}")
 
     size = entry.get("size_bytes")
-    if type(size) is not int or size <= 0 or os.fstat(source.fileno()).st_size != size:
+    if type(size) is not int or size <= 0 or source.seek(0, 2) != size:
         raise ValueError("Missing or mismatched file size")
+    source.seek(0)
     digest = entry.get("sha256")
     if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
         raise ValueError("Invalid manifest SHA-256")
@@ -109,10 +110,16 @@ def selected_rows(source, year, start, end, days=None):
     return table.sort_by("date")
 
 
-def _year_rows(path, entry, year, start, end, days):
-    with path.open("rb") as source:
+def verified_table(path, entry, year, start, end, days=None):
+    """Keep the source name for audit instrumentation, parse the same image."""
+    with BytesIO(path.read_bytes()) as source:
+        source.name = str(path)
         verify_file(source, entry)
-        table = selected_rows(source, year, start, end, days)
+        return selected_rows(source, year, start, end, days)
+
+
+def _year_rows(path, entry, year, start, end, days):
+    table = verified_table(path, entry, year, start, end, days)
 
     for batch in table.to_batches(max_chunksize=BATCH_SIZE):
         columns = [column.to_pylist() for column in batch.columns]

@@ -2,8 +2,9 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
-from decimal import Decimal, localcontext, ROUND_HALF_EVEN
+from decimal import Context, Decimal, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction
+from types import MappingProxyType
 
 PRICES = ("open", "high", "low", "close")
 UNIT = Decimal("1e-18")
@@ -20,6 +21,12 @@ def visible_from(day, announcement):
 
 class PendingAdjustment(ValueError):
     """A simulation lookback crosses a change without sufficient evidence."""
+
+    def __init__(self, message, *, changes=None, complete=False):
+        super().__init__(message)
+        # A list of pending dates alone can hide another, confirmed action.
+        self.changes = None if changes is None else MappingProxyType(dict(changes))
+        self.complete = complete
 
 
 def verified_factor(event):
@@ -68,8 +75,9 @@ def validate_bar(row):
 
 
 def adjusted_price(value, factor):
-    with localcontext() as context:
-        context.prec = 60
+    # Publishing an 18-place price intentionally rounds. Never inherit
+    # a caller's exact-cash traps or its rounding mode.
+    with localcontext(Context(prec=96, rounding=ROUND_HALF_EVEN)):
         price = Decimal(str(value)) * factor.denominator / factor.numerator
         return price.quantize(UNIT, rounding=ROUND_HALF_EVEN)
 
@@ -77,7 +85,7 @@ def adjusted_price(value, factor):
 class ShareBasis:
     """One schedule per stable ID. No implicit latest basis for simulations."""
 
-    def __init__(self, rows, events, cutoff, boundaries, securities=()):
+    def __init__(self, rows, events, cutoff, boundaries, securities=(), *, sessions=None):
         self.cutoff = cutoff
         self._boundaries = boundaries
         self._rows = defaultdict(list)
@@ -97,10 +105,14 @@ class ShareBasis:
             if row["date"] > cutoff or (bars and bars[-1]["date"] >= row["date"]):
                 raise ValueError("Duplicate, unordered or out-of-range observation")
             bars.append(row.copy())
+        calendar = set(sessions) if sessions else None
         for event in sorted(events, key=lambda e: e["ex_date"]):
             day = date.fromisoformat(event["ex_date"])
             if day > cutoff:
                 continue
+            if (calendar and day >= sessions[0] and day not in calendar
+                    and event["category"] in AUTOMATIC | {"dividend", "demerger"}):
+                raise ValueError(f"Non-session exchange ex-date {day}")
             key = event["security_id"]
             visible = visible_from(day, event.get("announcement"))
             conflict = event.get("conflict_from")
@@ -154,6 +166,14 @@ class ShareBasis:
                     confirmed = None
                 yield ex, confirmed
 
+    def changes_as_of(self, security_id, *, as_of):
+        """Disclosed ex-dates only. Withhold the multiplier until confirmation."""
+        if as_of > self.cutoff or security_id not in self._rows:
+            raise ValueError("Unknown security or unsupported adjustment basis")
+        return {ex: self._multipliers[security_id][ex]
+                if known is not None and known <= as_of else None
+                for ex, known in self._known_changes(security_id, as_of)}
+
     def factor(self, security_id, day, *, as_of):
         if not day <= as_of <= self.cutoff or security_id not in self._rows:
             raise ValueError("Unknown security or unsupported adjustment basis")
@@ -164,7 +184,9 @@ class ShareBasis:
             if ex <= day:
                 continue
             if available is None or available > as_of:
-                raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}")
+                raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}",
+                                        changes=self.changes_as_of(security_id, as_of=as_of),
+                                        complete=True)
             factor *= self._multipliers[security_id][ex]
         return factor
 

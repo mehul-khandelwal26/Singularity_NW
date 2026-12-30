@@ -200,7 +200,7 @@ def security_report(key, ticker, bars, days, windows, book, schemes, gaps, start
         since_prior.extend(references)
         # A known distribution changes economic exposure. Require a fresh
         # price window even though the ordinary ISIN continues.
-        reset = False
+        disclosed = []
         for scheme in schemes:
             if scheme["category"] != "demerger" or scheme["information_from"] > day:
                 continue
@@ -210,7 +210,7 @@ def security_report(key, ticker, bars, days, windows, book, schemes, gaps, start
                 # post-ex closes and never rewrite an earlier decision.
                 run = [session for session in run if session >= ex]
                 applied.add(ex)
-                reset = True
+                disclosed.append(ex)
         if series != "EQ":
             run.clear()
         if series == "EQ":
@@ -239,7 +239,8 @@ def security_report(key, ticker, bars, days, windows, book, schemes, gaps, start
         out["coverage"].append(dict(security_id=key, date=day, series=series,
                                     symbol=row["symbol"] if row else "",
                                     isin=row["isin"] if row else "",
-                                    distribution_reset=reset, **flags))
+                                    distribution_reset=bool(disclosed),
+                                    distribution_ex_dates=sorted(disclosed), **flags))
         if not row:
             skipped += 1
             gap = gaps.pop((key, day))

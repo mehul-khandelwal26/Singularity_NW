@@ -1,0 +1,8 @@
+team: nexusweave
+languages: [python]
+build: docker build -t {image} -f Dockerfile .
+strategy: python -m strategy.main --data {prices} --out {weights}
+backtest: python -m backtester.main --prices {prices} --weights {weights} --cash {cash} --cost {cost} --out {out}
+engine: python exchange/main.py --port {port}
+bot: python bots/main.py --host {host} --port {port}
+reported: {bot_summary: results/bot_summary.csv, scenario_claims: results/backtest_summary.csv}

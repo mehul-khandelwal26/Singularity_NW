@@ -4,6 +4,8 @@ import csv
 from datetime import date, timedelta
 from pathlib import Path
 
+from .. import snapshot
+
 FIRST = date(2020, 12, 19)
 LAST = date(2026, 12, 18)
 START = date(2021, 9, 2)
@@ -40,7 +42,7 @@ def pilot_calendar(start, end):
 def read_calendar(path, start, end):
 
     rows = {}
-    with path.open(encoding="utf-8-sig", newline="") as source:
+    with snapshot.text(path) as source:
         for row in csv.DictReader(source):
             day = date.fromisoformat(row.get("date") or "")
             kind = row.get("session")
