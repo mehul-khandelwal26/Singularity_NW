@@ -59,25 +59,24 @@ def test_submission_backtest():
     with TemporaryDirectory() as temp:
         folder = Path(temp)
         run_strategy(folder, 12)
-        report = folder / "reports"
         command = [
             sys.executable, "-S", "-m", "backtester.main",
             "--prices", str(folder / "scenario.csv"), "--weights", str(folder / "targets.csv"),
             "--cash", "10000", "--cost", "0.001", "--out",
         ]
-        subprocess.run(command + [str(report)], check=True, timeout=30)
-        with (report / "equity.csv").open(encoding="utf8") as stream:
-            rows = list(csv.DictReader(stream))
-        assert len(rows) == 12 and all(Decimal(r["equity"]) == 10000 for r in rows[:10])
-        # First nonzero decision on day 10. Buy 19 at 100 and sell at 111 on day 11.
-        assert Decimal(rows[10]["equity"]) == Decimal("10204.991")
-        with (report / "trades.csv").open(encoding="utf8") as stream:
-            fills = list(csv.DictReader(stream))
-        assert len(fills) == 4 and fills[0]["date"] == "2025-03-11"
-        assert [f["signed_shares"] for f in fills] == ["19", "-19", "20", "-20"]
-        single = folder / "curve.csv"
-        subprocess.run(command + [str(single)], check=True, timeout=30)
-        assert single.read_bytes() == (report / "equity.csv").read_bytes()
+        # Buy 20 at 100, pay 2 and mark at 111. Next open V is 9998.
+        # Sell 0.004 shares for 0.40, pay 0.0004 and mark 19.996 at 112.
+        expected = [Decimal(10000)] * 10 + [Decimal("10218"), Decimal("10237.9516")]
+        for name in ("curve.csv", "curve"):
+            output = folder / name
+            subprocess.run(command + [str(output)], check=True, timeout=30)
+            with output.open(encoding="utf8", newline="") as stream:
+                rows = csv.reader(stream)
+                assert next(rows) == ["date", "equity"]
+                for i, (stamp, equity) in enumerate(rows, start=1):
+                    assert stamp == f"2025-03-{i:02}"
+                    assert Decimal(equity) == expected[i - 1]
+                assert rows.line_num == 13
 
 
 if __name__ == "__main__":

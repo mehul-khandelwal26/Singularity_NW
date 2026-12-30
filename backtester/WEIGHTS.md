@@ -41,9 +41,9 @@ $scenario = "build/scenario-" + [guid]::NewGuid()
 | `ledger.csv` | Initial and closing equity, fees, completed round trips and skipped positive targets for each model and session |
 | `walk_forward.csv` | First decision of each year, last training date, chosen model and three training balances |
 
-Only `weights.csv` contains submission targets. The Finance Basics guide
-specifies a daily weight per stock. We use the decision date and the long
-layout above because a more specific organizer output schema was unavailable.
+Only `weights.csv` contains submission targets. The
+[Horizon replay](README.md#horizon-backtest) can read the targets directly.
+The balances below use the separate whole-share intraday model.
 A weight for day t first applies at the next session's open. The first
 session starts in cash. The final target has no execution inside the file.
 All rows are validated before publication. Keep generated files local.

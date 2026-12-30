@@ -16,8 +16,8 @@ docker run --rm --network none --cpus 2 --memory 4g -v "${PWD}/backtester/tests/
 
 Without Docker, run `python backtester/tests/test_submission.py` for the
 synthetic command test. It checks the output columns, allocation limits,
-earlier weights after removing later dates and a new ticker, and next-open
-fills, fees and balances in both backtest output modes.
+earlier weights after removing later dates and a new ticker, and the
+closing balances after a purchase and a partial sale.
 
 Run `python -m strategy.main --data prices.csv --out weights.csv` on a
 [seven-column scenario](backtester/WEIGHTS.md). The submission uses the
@@ -27,9 +27,11 @@ pair gets a weight, zero while history is insufficient. Each position
 is capped at 20% and unused funds remain in cash.
 
 Replay the targets with
-`python -m backtester.main --prices prices.csv --weights weights.csv --cash 1000000 --cost 0.001 --out build/scenario`.
-The [backtest instructions](backtester/README.md#horizon-backtest) explain
-the timing, cost units and output formats assumed for local testing.
+`python -m backtester.main --prices prices.csv --weights weights.csv --cash 1000000 --cost 0.001 --out build/equity.csv`.
+The [Horizon replay](backtester/README.md#horizon-backtest) holds fractional
+shares between rebalances and writes `date,equity`. The
+[intraday comparison](backtester/README.md#local-intraday-comparison)
+keeps the original whole-share reports.
 
 Keep the login code and market prices outside the ZIP. Check the branch
 before downloading from GitHub. The ZIP must be at most 50 MB with

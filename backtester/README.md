@@ -21,45 +21,52 @@ The tests use synthetic prices and need no market downloads.
 
 ## Horizon backtest
 
-The [configured command](../horizon.yaml) takes seven-column scenario prices
-and daily weights. It runs with Python's standard library inside the same
-image as the strategy. No NSE account, original market files or network
-connection are required. From the repository root run
+The [configured command](../horizon.yaml) runs the
+[Starter Pack v1 rules](https://github.com/GAURAVSVNIT/Singularity_Starter_Pack/blob/main/docs/backtester_spec_v1.md)
+with Python's standard library. It needs only the two supplied files.
+Run from the repository root.
 
 ```powershell
 python -m strategy.main --data prices.csv --out build/targets.csv
-python -m backtester.main --prices prices.csv --weights build/targets.csv --cash 1000000 --cost 0.001 --out build/scenario
+python -m backtester.main --prices prices.csv --weights build/targets.csv --cash 1000000 --cost 0.001 --out build/equity.csv
 ```
 
-- [Scenario prices](WEIGHTS.md) must already be comparable across dates.
-  Supply `date,ticker,weight` for every observed pair, including zero targets.
-  An absent quote can have a zero row for a known ticker. Rows may be
-  unordered. Duplicate keys, negative weights, targets over 20%, daily
-  totals over 100% and missing decisions are errors, even on the last date.
-- Start in cash. A target at close t sizes a whole-share buy at the next
-  supplied open using that target's share of available cash including the
-  buy fee. Each fill exits at that session's close. The last decision
-  expires. Missing quotes, insufficient volume for both sides and budgets
-  below one share produce a rejection. Skipped orders never fund other buys.
-- Following Finance Basics, `--cost` is a fraction of traded value charged
-  on each side. For example, `0.001` charges 0.1% on each buy and sale.
-  This scenario uses the [same intraday assumptions](WEIGHTS.md) as the
-  local weight comparison. It excludes slippage and taxes.
-- Use a new or empty output folder for `equity.csv`, `trades.csv`,
-  `rejected.csv` and `summary.json`. A path ending in `.csv` writes just
-  the equity file and replaces an earlier file only after successful
-  calculation. The equity columns are `date,cash,equity,realized,unrealized,fees,daily_return,drawdown,weight_turnover`.
-  Fees and realized P&L are cumulative. Closing stock exposure is zero.
-  A zero rejected quantity indicates an unavailable price or a budget
-  below one share.
+- Supply `date,ticker,open,high,low,close,volume` and `date,ticker,weight`
+  in ISO date format. The files can be unordered, with a UTF-8 BOM or
+  Windows line endings. A header-only weights file leaves cash unchanged.
+- Each decision replaces the whole portfolio at the next supplied open.
+  An omitted tradable holding goes to zero. Without a new decision the
+  account holds its shares. If several dates map to one open, only the
+  latest decision executes. This includes decisions before the first
+  session. Decisions on or after the last session expire.
+- Size fractional shares using opening cash plus the opening value of
+  quoted holdings. Trade the difference from current shares. Charge
+  `--cost` times the absolute traded value on each side. Full investment
+  can leave a fee debit. The engine does not shrink orders to cover it.
+- An unquoted holding keeps its shares and its last close. Its value cannot
+  fund orders. A skipped target lapses. If frozen holdings leave only a fee
+  debit, the account has zero buying power. The replay never opens a short.
+- The strategy caps individual weights at 20%. The backtester accepts
+  supplied portfolios with any nonnegative weights totaling at most one
+  per date, with the v1 tolerance of 1e-9. It applies no volume cutoff.
+- `--out` is a file even without an extension. It contains exactly
+  `date,equity` with one closing mark per price date. An invalid replay
+  leaves an existing result intact.
 
-**Submission compatibility.** Section 3.1 of the Submission Guide asks
-for `date,equity` at the supplied output path. The current command writes
-the nine-column ledger or creates a report folder. The
-[PR review](../VALIDATION.md#horizon-writes-the-wrong-equity-file)
-shows the mismatch and a three-session example. The synthetic check in
-`python backtester/tests/test_submission.py` exercises both commands
-under our intraday assumptions. It does not establish grader compatibility.
+The linked spec labels the treatment of overlapping decision dates and
+missing quotes as draft clarifications. We follow those rules here.
+See [the rule checks](tests/test_horizon.py) and
+[the command test](tests/test_submission.py).
+
+### Local intraday comparison
+
+Use `python -m backtester.intraday` with the same flags and a new
+`--out build/intraday` directory for the original research reports.
+This model requires a complete target grid, budgets for buy fees,
+buys whole shares and exits at the same session's close. Volume must
+cover both fills. It produces the detailed equity ledger, trades,
+rejections and summary. A path ending in `.csv` selects the detailed
+ledger alone. See [the study assumptions](WEIGHTS.md).
 
 ## Checking the core fixes
 

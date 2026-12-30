@@ -1,103 +1,125 @@
-"""Run the Horizon backtest command on a supplied scenario and daily weights."""
+"""Replay Horizon v1 target portfolios and write one closing equity per session."""
 import argparse
 import csv
-import json
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .engine import Rejection, Result, Trade, _snapshot
-from .portfolio import Portfolio, number_of, precision
-from .report import export, summarize
-from .weights import CAP, execute_session, read_prices
+from .portfolio import amount, number_of, precision
+from .weights import read_prices
 
 
-@precision(128, exact=True)
-def read_targets(path, prices):
-    """Accept the strategy's observed grid and the study's zero-padded grid."""
-    targets = {d: {} for d in prices}
-    universe = {s for bars in prices.values() for s in bars}
+@precision(80)
+def read_targets(path):
+    """Only dates with rows request a rebalance. A header alone means no trades."""
+    targets = {}
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
         rows = csv.reader(stream, strict=True)
         if next(rows, None) != ["date", "ticker", "weight"]:
             raise ValueError("Expected date,ticker,weight")
         for stamp, ticker, text in rows:
             day = date.fromisoformat(stamp)
+            portfolio = targets.setdefault(day, {})
             weight = number_of(text)
-            if (day.isoformat() != stamp or day not in prices or ticker not in universe
-                    or ticker in targets[day] or not 0 <= weight <= CAP
-                    or (weight and ticker not in prices[day])):
-                raise ValueError(f"Invalid or duplicate target on line {rows.line_num}")
-            targets[day][ticker] = weight
-    for day, quotes in prices.items():
-        if not quotes.keys() <= targets[day].keys():
-            raise ValueError(f"Missing target on {day}")
-        if sum(targets[day].values()) > 1:
+            if day.isoformat() != stamp or not ticker or ticker.strip() != ticker:
+                raise ValueError(f"Invalid date or ticker on line {rows.line_num}")
+            if ticker in portfolio or weight < 0:
+                raise ValueError(f"Duplicate ticker or negative weight on line {rows.line_num}")
+            portfolio[ticker] = weight
+    for day, portfolio in targets.items():
+        if sum(portfolio.values()) > Decimal("1.000000001"):
             raise ValueError(f"Target weights exceed 100% on {day}")
     return targets
 
 
-@precision(128, exact=True)
+def rebalance(cash, shares, quotes, targets, cost):
+    # Only quoted holdings can finance trades. Freeze the opening value
+    # before any fees or changes in quantity, including sales to zero.
+    tradable = sorted((shares.keys() | targets.keys()) & quotes.keys())
+    opening_value = cash
+    for ticker in tradable:
+        opening_value += shares.get(ticker, 0) * quotes[ticker][0]
+
+    # Fees can leave negative cash when all invested holdings are halted.
+    # With no spendable capital, a positive weight cannot open a short.
+    opening_value = max(opening_value, Decimal(0))
+    for ticker in tradable:
+        opening = quotes[ticker][0]
+        weight = targets.get(ticker, 0)
+        quantity = weight * opening_value / opening
+        change = quantity - shares.get(ticker, 0)
+        if not change:
+            continue
+        traded_value = change * opening
+        cash -= traded_value + abs(traded_value) * cost
+        if quantity:
+            shares[ticker] = quantity
+        else:
+            shares.pop(ticker, None)
+    return cash
+
+
+@precision(60)
 def replay(prices, targets, cash, cost):
-    """Order by session and ticker so input row order cannot affect a fill."""
-    account = Portfolio(cash, cost)
-    initial = previous = peak = account.cash
-    history, trades, rejected = [], [], []
-    pending = {}
+    cash = amount(cash)
+    cost = number_of(cost)
+    if cost < 0:
+        raise ValueError("Cost must be nonnegative")
+    shares = {}
+    last_close = {}
+    curve = []
+    decisions = iter(sorted(targets))
+    pending = next(decisions, None)
     for day in sorted(prices):
-        execute_session(
-            account, pending, prices[day],
-            on_fill=lambda *args: trades.append(Trade(day, *args)),
-            on_reject=lambda *args: rejected.append(Rejection(day, *args)),
-        )
-        current = _snapshot(account, day, {}, previous, peak)
-        history.append(current)
-        previous = current.equity
-        peak = max(peak, previous)
-        pending = dict(sorted(targets[day].items()))
-    return Result(initial, tuple(history), tuple(trades), tuple(rejected))
+        quotes = prices[day]
+        # Several decisions can share an execution open after a market break.
+        latest = None
+        while pending is not None and pending < day:
+            latest = targets[pending]
+            pending = next(decisions, None)
+        if latest is not None:
+            cash = rebalance(cash, shares, quotes, latest, cost)
+
+        equity = cash
+        for ticker, quantity in shares.items():
+            if ticker in quotes:
+                last_close[ticker] = quotes[ticker][1]
+            equity += quantity * last_close[ticker]
+        curve.append((day, equity))
+    return curve
 
 
 def run(prices, weights, cash, cost, out):
     out = Path(out)
     if out.is_symlink() or out.resolve() in (Path(prices).resolve(), Path(weights).resolve()):
         raise ValueError("Use a separate output path")
-    single = out.suffix.lower() == ".csv"
-    if out.exists() and not (single and out.is_file() or
-                             not single and out.is_dir() and not any(out.iterdir())):
-        raise ValueError("Expected an equity CSV path or an empty report directory")
+    if out.exists() and not out.is_file():
+        raise ValueError("Expected an equity file path")
     bars = read_prices(prices)
-    targets = read_targets(weights, bars)
-    result = replay(bars, targets, cash, cost)
+    targets = read_targets(weights)
+    curve = replay(bars, targets, cash, cost)
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent) as temp:
-        stage = Path(temp) / "report"
-        export(result, stage)
-        if single:
-            (stage / "equity.csv").replace(out)
-        else:
-            summary = dict(summarize(result), initial=result.initial_cash,
-                           final=result.days[-1].equity, sessions=len(result.days),
-                           fills=len(result.trades), rejected=len(result.rejected))
-            (stage / "summary.json").write_text(
-                json.dumps(summary, default=str, sort_keys=True, indent=2) + "\n",
-                encoding="utf-8")
-            if out.exists():
-                out.rmdir()
-            stage.rename(out)
-    return result
+        staged = Path(temp) / "equity.csv"
+        with staged.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["date", "equity"])
+            for day, equity in curve:
+                writer.writerow([day, format(equity, "f")])
+        staged.replace(out)
+    return curve
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prices", required=True, type=Path, help="Seven-column scenario CSV")
-    parser.add_argument("--weights", required=True, type=Path, help="Daily date,ticker,weight CSV")
-    parser.add_argument("--cash", required=True, help="Positive initial cash")
-    parser.add_argument("--cost", required=True, help="Fraction of traded value per side, e.g. 0.001")
-    parser.add_argument("--out", required=True, type=Path, help="Report directory or equity .csv")
-    args = parser.parse_args()
+    parser.add_argument("--prices", type=Path, required=True)
+    parser.add_argument("--weights", type=Path, required=True)
+    parser.add_argument("--cash", required=True)
+    parser.add_argument("--cost", required=True, help="Fraction of traded value per side")
+    parser.add_argument("--out", type=Path, required=True, help="Closing equity CSV file")
     try:
-        run(**vars(args))
+        run(**vars(parser.parse_args()))
     except (ValueError, OSError, ArithmeticError, csv.Error) as exc:
         parser.error(str(exc))
 

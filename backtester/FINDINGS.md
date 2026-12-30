@@ -4,10 +4,51 @@ Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.c
 The reviewer maintains the
 [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
-## Horizon backtest and held share changes on 30 December 2026
+## Horizon v1 correction on 30 December 2026
+
+The [PR review](../VALIDATION.md#horizon-writes-the-wrong-equity-file)
+identified a nine-column response and an intraday execution assumption.
+The [v1 rules](https://github.com/GAURAVSVNIT/Singularity_Starter_Pack/blob/main/docs/backtester_spec_v1.md)
+require a closing equity series and a portfolio that carries between
+rebalances. The submission now runs [that replay](main.py). The original
+[intraday comparison](intraday.py) remains available separately.
+
+### Rechecking the three-session example
+
+With INR 10,000, a 20% target and a 0.1% cost, 6 January opens at 100.
+Buying 20 shares costs 2,000 plus 2 in fees. The close at 110 leaves
+equity of 10,198. At the next open of 150 the account is worth 10,998.
+The new 20% target is 2,199.60. Selling 800.40 of stock costs 0.8004.
+With the close still at 150, final equity is **10,997.1996**.
+The command returned all three expected values in a two-column file
+at the extensionless path. The earlier 10,182.11 result belongs to the
+whole-share comparison.
+
+### Developer checks on the working tree based on `b3ae2a2`
+
+- [Rule cases](tests/test_horizon.py) cover sparse and empty weights,
+  decisions across a weekend, omitted holdings, fractional quantities,
+  unavailable quotes, fee debits and the weight tolerance. The
+  [command check](tests/test_submission.py) compares every output date
+  and balance for paths with and without a file extension.
+- A separate calculation using exact fractions mapped each decision
+  to its next open and deducted fees on changes in traded value.
+  Across 100 synthetic scenarios with missing quotes and 2,200 closing
+  balances, the largest relative difference was below 1.2 × 10⁻⁵⁹.
+- Windows denied a temporary directory rename in the lab test. With
+  a fresh temporary directory under `build/`, all 1,013 tests passed.
+  No lab code changed.
+- The three pinned BSE files and the 33 additional closes matched the
+  [input checks](SETTLEMENTS.md#local-inputs). With Python hash seeds
+  31 and 137, both study runs reconciled 362,156 intraday fills, 1,241
+  modeled overnight valuations and ten claim legs. All 51 output files
+  matched byte for byte. The modeled basket ended at INR 1,207,963.64.
+  This includes a carried SpiceJet mark, not a confirmed settlement.
+
+## Earlier intraday replay and held share changes on 30 December 2026
 
 Codex ran the developer checks on Windows and in a Linux container using
-the working tree based on `6705596`. The [backtest command](README.md#horizon-backtest)
+the working tree based on `6705596`. The [intraday command](README.md#local-intraday-comparison)
 replays supplied weights without selecting a strategy. The tests use
 the project's next-open entry, same-day close exit and a per-side cost
 of 0.001. The organizer's exact output schema and hidden grader were
