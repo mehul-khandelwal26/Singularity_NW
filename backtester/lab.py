@@ -8,13 +8,14 @@ from tempfile import TemporaryDirectory
 
 from data.cleaning import EVALUATION
 from .portfolio import Portfolio, amount, precision
+from .quotes import adjusted_closes, check_bar, checked_sessions, permitted
 
 PRACTICE = Path(__file__).with_name("practice")
 
 
 def read_prices(path):
     with Path(path).open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.reader(stream)
+        reader = csv.reader(stream, strict=True)
         if next(reader, None) != ["date", "open", "close"]:
             raise ValueError("Expected date,open,close")
         rows = []
@@ -65,21 +66,24 @@ def _calculate(path, cash, shares, buy, sell, fee_rate):
 def real_lab(market, ticker, start, end, folder):
     if start < EVALUATION:
         raise ValueError("Warm-up dates cannot be traded")
-    dates = market.sessions(start, end)
+    dates = checked_sessions(market, start, end)
     if len(dates) != 5:
         raise ValueError("Select five consecutive trading sessions")
-    prices = market.history(ticker, start, as_of=end)
-    adjusted = market.history(ticker, start, as_of=end, adjusted=True)
+    prices = tuple(market.history(ticker, start, as_of=end))
+    for row in prices:
+        check_bar(market, ticker, row["date"], row)
+    adjusted = tuple(market.history(ticker, start, as_of=end, adjusted=True))
     if (tuple(b["date"] for b in prices) != tuple(dates)
             or tuple(b["date"] for b in adjusted) != tuple(dates)
             or any(b["factor"] != 1 for b in adjusted)
             or any(b["series"] != "EQ" or b["volume"] <= 0
                    or (b["date"] in (dates[0], dates[3]) and b["volume"] < 10)
-                   or not market.schedule(ticker, b["date"])["schedule_permitted"]
+                   or not permitted(market, ticker, b["date"])
                    or market.status(ticker, b["date"])["pending_adjustment"]
                    or market.status(ticker, b["date"])["distribution_reset"]
                    for b in prices)):
         raise ValueError("Choose five tradable EQ sessions without a share change")
+    adjusted_closes(market, ticker, dates, adjusted, prices=prices)
     # Stage all three files on the destination volume. Never reuse a
     # previous hand-in or publish a partial result on a failed calculation.
     folder = Path(folder)

@@ -2,6 +2,7 @@
 import argparse
 import json
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 from data.bhavcopy.calendar import FIRST
@@ -9,11 +10,12 @@ from data.cleaning import END, EVALUATION
 from data.market import load
 from data.snapshot import publication
 from data.share_basis import PendingAdjustment
-from .engine import simulate
+from .engine import check_target, simulate
 from .hold import catalogue, hold, validate_boundaries, write_table
 from .overnight import resolve
 from .portfolio import amount, precision
 from .report import chart, export, summarize
+from .quotes import adjusted_closes, checked_sessions, permitted, session_dates, volume_of
 
 CASH = 1000000
 SHARES = 5
@@ -22,26 +24,41 @@ SHARES = 5
 @precision(60)
 def signal(market, ticker, window):
     """None means no usable three-close window. Zero is a valid flat target."""
+    window = session_dates(window)
+    if len(window) != 3:
+        raise ValueError("Expected exactly three sessions")
     day = window[-1]
     status = market.status(ticker, day)
-    if status["consecutive_eq"] < 3 or not market.schedule(ticker, day)["schedule_permitted"]:
+    if status["consecutive_eq"] < 3 or not permitted(market, ticker, day):
         return None
     try:
-        bars = market.history(ticker, window[0], as_of=day, adjusted=True)
+        bars = tuple(market.history(ticker, window[0], as_of=day, adjusted=True))
     except PendingAdjustment:
         return None
-    if tuple(b["date"] for b in bars) != tuple(window) or bars[-1]["volume"] <= 0:
+    if tuple(b["date"] for b in bars) != tuple(window):
         return None
-    return SHARES if 3 * bars[-1]["close"] > sum(b["close"] for b in bars) else 0
+    closes = list(map(Fraction, adjusted_closes(market, ticker, window, bars)))
+    if not volume_of(bars[-1]["volume"]):
+        return None
+    return SHARES if 3 * closes[-1] > sum(closes) else 0
+
+
+def _calendar(market, start, end):
+    calendar = checked_sessions(market, FIRST, end)
+    sessions = checked_sessions(market, start, end)
+    if not sessions or sessions != tuple(day for day in calendar if day >= start):
+        raise ValueError("Empty or inconsistent evaluation sessions")
+    return calendar, len(calendar) - len(sessions)
 
 
 def decisions(market, symbols, start, end):
-    calendar = market.sessions(FIRST, end)
-    sessions = market.sessions(start, end)
-    if not sessions or start < EVALUATION or calendar.index(sessions[0]) < 3:
+    symbols = tuple(symbols)
+    if not symbols or len(set(symbols)) != len(symbols):
+        raise ValueError("Expected distinct study symbols")
+    calendar, first = _calendar(market, start, end)
+    if start < EVALUATION or first < 3:
         raise ValueError("Need three earlier sessions and evaluation dates")
     orders = {}
-    first = calendar.index(sessions[0])
     for i in range(first, len(calendar)):
         window = calendar[i-3:i]
         orders[window[-1]] = {s: signal(market, s, window) for s in symbols}
@@ -50,15 +67,23 @@ def decisions(market, symbols, start, end):
 
 def replay(market, symbols, start, end, orders, *, intraday, baseline=False,
            fee="0.001", slip=0):
-    first = market.sessions(start, end)[0]
-    schedule = market.sessions(FIRST, end)
-    prior = schedule[schedule.index(first)-1:-1]
-    if tuple(orders) != tuple(prior):
+    if type(baseline) is not bool:
+        raise ValueError("baseline must be a boolean")
+    symbols = tuple(symbols)
+    schedule, first = _calendar(market, start, end)
+    prior = schedule[first-1:-1]
+    if not first or tuple(orders) != prior:
         raise ValueError("Expected one decision per preceding close")
 
     def targets(day):
         row = orders[day]
-        return {s: SHARES if baseline else row[s] for s in symbols if row[s] is not None}
+        selected = {}
+        for symbol in symbols:
+            target = row[symbol]
+            if target is not None:
+                check_target(symbol, target)
+                selected[symbol] = SHARES if baseline else target
+        return selected
 
     return simulate(market, symbols, start, end, lambda snapshot: targets(snapshot.day),
                     initial_targets=targets(prior[0]), cash=CASH, fee_rate=fee,
@@ -80,7 +105,8 @@ def periods(result):
 @precision(128, exact=True)
 def dividend_report(result, events, folder):
     """Gross accrual on overnight units. Never add it to strategy buying power."""
-    validate_boundaries(events, [d.day for d in result.days])
+    events = validate_boundaries(events, [d.day for d in result.days],
+                                 symbols={s for d in result.days for s in d.positions})
     total = Decimal(0)
     rows = []
     previous = {}
@@ -103,7 +129,7 @@ def run(market, folder):
     if folder.exists() and any(folder.iterdir()):
         raise ValueError(f"Choose an empty study folder: {folder}")
     symbols = tuple(sorted(market.universe))
-    sessions = market.sessions(EVALUATION, END)
+    sessions = checked_sessions(market, EVALUATION, END)
     orders = decisions(market, symbols, EVALUATION, END)
     folder.mkdir(parents=True, exist_ok=True)
     write_table(folder / "signals.csv", "decision_date execution_date ticker target",
@@ -112,7 +138,7 @@ def run(market, folder):
     report = dict(schema=2, first=sessions[0], last=sessions[-1], sessions=len(sessions),
                   symbols=len(symbols), cash=CASH, shares=SHARES,
                   unavailable=sum(v is None for row in orders.values() for v in row.values()))
-    events = catalogue()
+    events = validate_boundaries(catalogue(), sessions)
     scenarios = {
         "intraday": {},
         "intraday_baseline": dict(baseline=True),

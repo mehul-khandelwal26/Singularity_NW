@@ -81,6 +81,11 @@ class Market:
         row = self._grid[key, day]
         return dict(schedule_permitted=row["schedule_permitted"], restriction=row["restriction"])
 
+    def trading_symbol(self, ticker, day):
+        """Resolve a frozen key to its dated exchange symbol."""
+        key = self._session(ticker, day)
+        return self._raw.get((key, day), {}).get("symbol")
+
     def status(self, ticker, day, *, opening=False):
         key, close = self._close(ticker, day, opening)
         row = self._grid[key, close]

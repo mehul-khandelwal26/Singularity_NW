@@ -5,11 +5,15 @@ from decimal import Decimal
 
 from data import actions, dataset, portfolio_events, snapshot
 from data.cleaning import EVALUATION
-from data.entitlements import entitlements
+from data.entitlements import Scheme, entitlements, validate as validate_schemes
 from data.portfolio_terms import SCHEMES
 from data.share_basis import AUTOMATIC, verified_factor
-from .portfolio import Portfolio, amount, precision
+from .portfolio import Portfolio, amount, check_share_factor, precision
+from .quotes import checked_sessions, daily_bar, permitted
 from .tables import write_table
+
+
+_SCHEMES_BY_ID = {item.event_id: item for item in SCHEMES}
 
 
 @snapshot.publication()
@@ -17,7 +21,6 @@ def catalogue():
     _, _, summary, audit = dataset.sources()
     folder, _ = dataset.checked(portfolio_events.OUTPUT, summary["inputs"]["portfolio"],
                                 ("portfolio_events.csv",))
-    schemes = {item.event_id: item for item in SCHEMES}
     events = defaultdict(list)
     seen = set()
     for row in actions.read(audit / "corporate_actions_normalized.csv"):
@@ -33,7 +36,7 @@ def catalogue():
             (row["frozen"], kind, value, "/".join(key)))
     for row in actions.read(folder / "portfolio_events.csv"):
         if row["frozen"] == "True":
-            scheme = schemes[row["event_id"]]
+            scheme = _SCHEMES_BY_ID[row["event_id"]]
             events[date.fromisoformat(row["boundary"])].append(
                 (row["ticker"], scheme.category, scheme, scheme.event_id))
     # The raw cash field alone cannot tell us whether it is quoted per
@@ -46,19 +49,48 @@ def catalogue():
     return events
 
 
-def validate_boundaries(events, days):
-    sessions = set(days)
+def validate_boundaries(events, days=None, *, symbols=()):
+    """Freeze one-shot inputs once. All consumers must use the returned catalogue."""
+    sessions = set(days) if days is not None else None
+    known = set(symbols)
+    folded = {s.casefold() for s in known}
+    checked = {}
     seen = set()
+    schemes = []
     for day, terms in events.items():
-        if days[0] <= day <= days[-1] and terms and day not in sessions:
+        if type(day) is not date:
+            raise ValueError("Invalid event date")
+        items = []
+        for ticker, kind, value, source in terms:
+            if (not isinstance(ticker, str) or not ticker or ticker != ticker.strip()
+                    or (ticker not in known and ticker.casefold() in folded)):
+                raise ValueError("Invalid event ticker")
+            if (not isinstance(source, str) or not source or source != source.strip()
+                    or source in seen):
+                raise ValueError(f"Repeated event or invalid source {source}")
+            seen.add(source)
+            if kind == "dividend":
+                value = amount(value)
+            elif kind in AUTOMATIC:
+                check_share_factor(value)
+            else:
+                if (not isinstance(value, Scheme) or ticker != value.origin
+                        or kind != value.category or source != value.event_id
+                        or day.isoformat() != (value.ex or value.suspension or value.record)):
+                    raise ValueError(f"Wrong scheme on {day} for {ticker}")
+                # An event ID omits the ratios, destinations and settlement terms.
+                # Compare the complete frozen record, including each legal leg.
+                if value != _SCHEMES_BY_ID.get(source):
+                    raise ValueError(f"Unrecognized or altered scheme terms for {source}")
+                schemes.append(value)
+            if source in _SCHEMES_BY_ID and not isinstance(value, Scheme):
+                raise ValueError(f"Wrong scheme on {day} for {ticker}")
+            items.append((ticker, kind, value, source))
+        if sessions is not None and days[0] <= day <= days[-1] and items and day not in sessions:
             raise ValueError(f"Non-session trading boundary {day}")
-        if day in sessions:
-            for _, kind, value, source in terms:
-                if kind == "dividend":
-                    if not isinstance(source, str) or not source.strip() or source in seen:
-                        raise ValueError(f"Repeated event or missing dividend source {source}")
-                    seen.add(source)
-                    amount(value)
+        checked[day] = tuple(items)
+    validate_schemes(schemes)
+    return checked
 
 
 @precision(128, exact=True)
@@ -69,17 +101,16 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
     if (start < EVALUATION or not symbols or len(symbols) != len(set(symbols))
             or type(shares) is not int or shares <= 0):
         raise ValueError("Invalid basket or evaluation period")
-    days = market.sessions(start, end)
+    days = checked_sessions(market, start, end)
     if not days:
         raise ValueError("No sessions")
-    validate_boundaries(events, days)
+    events = validate_boundaries(events, days, symbols=market.universe)
     account = Portfolio(cash, fee_rate)
     original = account.cash
     entries, journal, claims, daily, gaps = [], [], [], [], []
     marks = []
     dividends = Decimal(0)
     retired = set()
-    seen = set()
     boundaries = iter(sorted(d for d in events if days[0] < d <= days[-1]))
     boundary = next(boundaries, None)
     for day in days:
@@ -97,9 +128,6 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
                 units = account.quantity(ticker)
                 if not units or ticker in retired:
                     continue
-                if source in seen:
-                    raise ValueError(f"Repeated event {source}")
-                seen.add(source)
                 credit = Decimal(0)
                 if kind == "dividend":
                     credit = units * amount(terms)
@@ -121,18 +149,17 @@ def hold(market, symbols, start, end, events, folder, *, cash=1000000, shares=5,
         for ticker in symbols:
             if ticker in retired:
                 continue
-            rows = market.history(ticker, day, as_of=day)
+            bar = daily_bar(market, ticker, day)
             marks.append((day, ticker, shares if day == days[0] else account.quantity(ticker),
-                          rows[0]["series"] if rows else "", rows[0]["close"] if rows else ""))
-            if not rows or rows[0]["series"] != "EQ":
+                          bar["series"] if bar else "", bar["close"] if bar else ""))
+            if not bar or bar["series"] != "EQ":
                 if day == days[0]:
                     raise ValueError(f"No initial EQ price for {ticker}")
                 missing.append(ticker)
-                gaps.append((day, ticker, "missing" if not rows else rows[0]["series"]))
+                gaps.append((day, ticker, "missing" if not bar else bar["series"]))
                 continue
-            bar = rows[0]
             if day == days[0]:
-                if not market.schedule(ticker, day)["schedule_permitted"] or bar["volume"] < shares:
+                if not permitted(market, ticker, day) or bar["volume"] < shares:
                     raise ValueError(f"Blocked initial order for {ticker}")
                 price = amount(bar["open"])
                 fee = account.trade(ticker, shares, price)

@@ -1,4 +1,5 @@
 """Cash account with whole shares and average-cost accounting."""
+import re
 from dataclasses import dataclass
 from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
 from fractions import Fraction
@@ -6,6 +7,7 @@ from functools import wraps
 from types import MappingProxyType
 
 MAX_SHARES = 10**18
+DECIMAL_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def precision(digits=28, *, exact=False):
@@ -21,8 +23,12 @@ def precision(digits=28, *, exact=False):
 
 
 def number_of(value):
+    text = str(value)
+    # Decimal accepts misplaced underscores, surrounding space and Unicode digits.
+    if not DECIMAL_TEXT.fullmatch(text):
+        raise ValueError("Invalid decimal amount")
     try:
-        number = Decimal(str(value))
+        number = Decimal(text)
     except InvalidOperation as exc:
         raise ValueError("Invalid decimal") from exc
     if not number.is_finite() or number.as_tuple().exponent < -40 or number.adjusted() > 40:
@@ -35,6 +41,12 @@ def amount(value):
     if number <= 0:
         raise ValueError("Expected a positive finite amount")
     return number
+
+
+def check_share_factor(value):
+    if (type(value) not in (int, Fraction, Decimal)
+            or (isinstance(value, Decimal) and not value.is_finite()) or value <= 0):
+        raise ValueError("Invalid share factor")
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,8 +76,7 @@ class Portfolio:
     def change_units(self, ticker, factor):
         """Change share units without selling or changing aggregate cost."""
         old = self._positions[ticker]
-        if type(factor) not in (int, Fraction, Decimal):
-            raise ValueError("Invalid share factor")
+        check_share_factor(factor)
         units = old.shares * factor
         if not 0 < units <= MAX_SHARES or int(units) != units:
             raise ValueError("Fractional or invalid share change requires review")
@@ -74,8 +85,8 @@ class Portfolio:
     @precision(128, exact=True)
     def trade(self, ticker, shares, price):
         """Positive shares buy, negative shares sell. Reject before changing state."""
-        if not isinstance(ticker, str) or not ticker.strip():
-            raise ValueError("Missing ticker")
+        if not isinstance(ticker, str) or not ticker or ticker != ticker.strip():
+            raise ValueError("Missing ticker or surrounding whitespace")
         if type(shares) is not int or shares == 0:
             raise ValueError("Trade requires a nonzero whole number of shares")
         previous = self._positions.get(ticker, Position(0, Decimal(0)))

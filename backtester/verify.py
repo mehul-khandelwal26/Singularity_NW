@@ -20,6 +20,7 @@ from . import bse, schema
 from .hold import catalogue, validate_boundaries
 from .overnight import supplementary_income, supporting_prices
 from .portfolio import amount, precision
+from .quotes import checked_sessions, permitted
 from .report import chart_text
 
 
@@ -61,7 +62,7 @@ def require(valid, message):
 def calendar(prices, summary, market):
     first, last = summary["first"], summary["last"]
     if market is not None:
-        days = [str(d) for d in market.sessions(date.fromisoformat(first), date.fromisoformat(last))]
+        days = [str(d) for d in checked_sessions(market, date.fromisoformat(first), date.fromisoformat(last))]
     else:
         days = sorted({d for d, _ in prices if first <= d <= last})
     require(days and days[0] == first and days[-1] == last and len(days) == summary["sessions"],
@@ -192,7 +193,7 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
             reason = None
             cost = None
             before = available
-            if market is not None and not market.schedule(ticker, date.fromisoformat(day))["schedule_permitted"]:
+            if market is not None and not permitted(market, ticker, date.fromisoformat(day)):
                 reason = "restricted"
             elif bar is None:
                 # The raw EQ export alone cannot distinguish BE from a gap.
@@ -276,6 +277,8 @@ def check_scenario(folder, prices, expected, summary, fee_rate, slip, *, market=
 
 def check_events(day, terms, reported, units, expected):
     """Derive each entitlement from the catalogue and the previous closing units."""
+    boundary = date.fromisoformat(day)
+    terms = validate_boundaries({boundary: terms}, symbols=units)[boundary]
     before = units.copy()
     journal = {}
     changed = set()
@@ -297,7 +300,8 @@ def check_events(day, terms, reported, units, expected):
                 require(result > 0 and result.denominator == 1, f"Invalid share change on {day}")
                 after = int(result)
             else:
-                require(value.event_id == source and value.origin == sym and value.category == kind,
+                require(value.event_id == source and value.origin == sym and value.category == kind
+                        and (value.ex or value.suspension or value.record) == day,
                         f"Wrong scheme on {day} for {sym}")
                 for leg in value.legs:
                     expected[source, leg.leg_id] = qty * Fraction(leg.ratio.replace(":", "/"))
@@ -326,7 +330,8 @@ def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms
     worst = D(0)
     full = symbols is not None
     modeled = not full or folder.name == "hold_all"
-    terms = catalogue() if terms is None else terms
+    terms = validate_boundaries(catalogue() if terms is None else terms,
+                                list(map(date.fromisoformat, days)))
     units = {}
     fees = D(0)
     for row in read(folder / "entries.csv"):
@@ -340,7 +345,7 @@ def check_overnight(folder, prices, summary, *, market=None, symbols=None, terms
                 f"Bad opening holding {symbol}")
         if full:
             require(symbol in symbols and int(prices[day, symbol]["volume"]) >= qty
-                    and market.schedule(symbol, date.fromisoformat(day))["schedule_permitted"],
+                    and permitted(market, symbol, date.fromisoformat(day)),
                     f"Invalid basket entry {symbol}")
         fees += value/1000
         units[symbol] = qty
@@ -550,7 +555,7 @@ def target(window, ticker, prices, notices, market):
     a, _, c = window
     bars = [prices.get((d, ticker)) for d in window]
     if (not all(bars) or int(bars[-1]["volume"]) <= 0
-            or not market.schedule(ticker, date.fromisoformat(c))["schedule_permitted"]):
+            or not permitted(market, ticker, date.fromisoformat(c))):
         return ""
     closes = [Fraction(str(r["close"])) for r in bars]
     for event in notices:
@@ -599,6 +604,7 @@ def check_signals(folder, prices, market, notices, dates, start):
 
 
 def check_infy(folder, prices, market, days, entries, eligible, terms, info):
+    terms = validate_boundaries(terms, list(map(date.fromisoformat, days)), symbols=("INFY",))
     initial = previous = cash = peak = D(1000000)
     cost = realized = fees = gross = income = worst = D(0)
     qty = wins = closed = fills = 0
@@ -620,7 +626,7 @@ def check_infy(folder, prices, market, days, entries, eligible, terms, info):
         delta = (5 * (key in entries) - qty) if key in eligible else 0
         bar = prices.get(key)
         if delta:
-            require(bar and market.schedule("INFY", when)["schedule_permitted"]
+            require(bar and permitted(market, "INFY", when)
                     and int(bar["volume"]) >= abs(delta), f"Blocked INFY fill {day}")
             price = D(bar["open"])
             fee = abs(delta)*price/1000
@@ -681,7 +687,7 @@ def verify(folder):
         key = row["date"], row["ticker"]
         require(key not in prices, f"Duplicate price {key}")
         prices[key] = row
-    dates = list(map(str, market.sessions(FIRST, END)))
+    dates = list(map(str, checked_sessions(market, FIRST, END)))
     # The convenient CSV and the cleaned publication have different trust
     # paths. Neither can independently override the other.
     observed = 0
@@ -694,7 +700,7 @@ def verify(folder):
                     f"Export differs from raw market {key}")
             observed += 1
     require(observed == len(prices), "Unexpected raw price rows")
-    days = list(map(str, market.sessions(EVALUATION, END)))
+    days = list(map(str, checked_sessions(market, EVALUATION, END)))
     require((summary["first"], summary["last"], summary["sessions"], summary["cash"],
              summary["shares"], summary["symbols"])
             == (days[0], days[-1], len(days), 1000000, 5, len(market.universe)),
@@ -702,8 +708,7 @@ def verify(folder):
     entries, eligible = check_signals(folder, prices, market, signal_inputs(), dates, dates.index(days[0]))
     require(len(days)*len(market.universe)-len(eligible) == summary["unavailable"],
             "Incorrect availability")
-    terms = catalogue()
-    validate_boundaries(terms, list(map(date.fromisoformat, days)))
+    terms = validate_boundaries(catalogue(), list(map(date.fromisoformat, days)))
     check_infy(folder / "overnight_infy", prices, market, days, entries, eligible, terms,
                summary["overnight_infy"])
     series = {}

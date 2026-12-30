@@ -12,7 +12,7 @@ from data import actions, dataset, hybrid, portfolio_events, security_history
 from data.portfolio_terms import SCHEMES
 from data.snapshot import publication, verified
 from . import bse
-from .hold import write_table
+from .hold import validate_boundaries, write_table
 from .portfolio import amount, precision
 
 # See SETTLEMENTS.md. These are economic estimates, never broker confirmations.
@@ -42,13 +42,9 @@ def fraction_rate(origin, leg, day, bars):
 def supplementary_income(events):
     """Use the checked NSE export for recipients outside the frozen universe."""
     payouts = defaultdict(dict)
-    seen = set()
-    for day, items in events.items():
-        for ticker, kind, value, source in items:
+    for day, items in validate_boundaries(events, symbols=("LTI",)).items():
+        for ticker, kind, value, _ in items:
             if ticker == "LTI" and kind == "dividend":
-                if not isinstance(source, str) or not source.strip() or source in seen:
-                    raise ValueError(f"Repeated event or missing dividend source {source}")
-                seen.add(source)
                 payouts[day]["LTI"] = payouts[day].get("LTI", ZERO) + amount(value)
     data = verified(actions.NSE, 836111, actions.NSE_SHA256)
     names = {leg.ticker for scheme in SCHEMES if scheme.origin in

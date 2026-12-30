@@ -56,6 +56,11 @@ in windows of three and ten sessions. Both use the same eligible names.
 We standardize each return across stocks using sample standard deviation.
 Uniform scores give zero. The blend averages both standardized scores,
 so one horizon cannot dominate simply because it has a larger scale.
+For orders, each horizon clears rational denominators and centers returns
+as integers. The common positive scale cancels during normalization.
+The blend uses bounds on both square roots and an exact comparison for
+ambiguous rounding boundaries. Risk scaling uses exact account returns.
+This keeps ticker names and display rounding out of whole-share sizing.
 
 Following Maths Primer §10, divide each positive score by their sum,
 cap each result at 20% and leave the excess in cash. Redistributing the
@@ -87,6 +92,9 @@ funds another order. Full-day volume only checks feasibility after sizing.
 No taxes, slippage, interest, partial fills or overnight exposure enter
 this comparison. Daily bars cannot prove executable liquidity at either price.
 The organizers' reference engine may hold or rebalance differently.
+Each account keeps its exact balance across dates, including fractional
+fees below the external price scale. Monetary text uses ASCII decimal
+notation with an optional exponent. Separators and whitespace are rejected.
 
 ## Results on the frozen 60-stock universe
 

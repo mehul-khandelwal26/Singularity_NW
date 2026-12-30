@@ -4,6 +4,84 @@ Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.c
 The reviewer maintains the
 [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
+## Local acceptance check on 30 December 2026
+
+Codex checked the working tree based on Mehul's Week 1 submission
+[`e85d5eb`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/e85d5ebaeb0462b5b59060966ec2284a5e8f5677) against the
+[PR #3 acceptance criteria](README.md#acceptance-for-pr-3) on Windows
+with Python 3.13.5. The local changes include the new allocation and quote
+modules and six new regression modules. The base commit alone does not
+contain these changes. This is a developer check. Independent approval
+must cover the final commit.
+
+### What changed since the base commit
+
+- [Allocation](allocation.py) uses exact comparisons at weight rounding
+  boundaries. Opposing signals cancel, and tiny valid changes survive.
+- [Quote checks](quotes.py) cover session order, schedule flags, identity,
+  price bounds, volume, series and adjustment dates. The engine checks
+  custom share-change maps against the history visible at the time.
+- The ledger validates complete order and dividend streams, including
+  generators. Strategies can skip decisions on provisional exits.
+  Malformed CSVs, duplicate orders and ambiguous security keys fail early.
+- A clean Windows run found a test fixture writing a full-width digit using
+  the default code page. Writing the fixture in UTF-8 lets the price parser
+  reject the malformed input as intended.
+
+### Follow-up checks on inputs
+
+The [27 regression cases](tests/test_input_contracts.py) cover three ways
+malformed inputs could change a result. Running 18 of these against the
+saved pre-fix source produced 13 failures. The five cases for ordinary
+replay already passed. All 27 cases pass on the updated code.
+
+- A close of 120 above a high of 95 turned a flat signal into a purchase.
+  The strategy, allocation, lab and overnight paths now check supplied
+  price bounds before using adjusted quotes.
+- The ledger could assign MINDTREE's merger to RELIANCE, or apply it on
+  the wrong day. Both ledger and verifier check scheme terms before
+  looking up the holding. The historical check matched all seven schemes.
+- The baseline could turn even a negative or fractional target into a
+  five-share purchase. It now checks the original target and distinguishes
+  a valid zero from an unavailable signal.
+
+The [20 source agreement tests](tests/test_source_agreement.py) cover
+two further cases. On the saved source before these changes, 19 failed
+and the valid merger passed. All 20 pass on the updated code.
+
+- A raw close of 100 and an adjusted high and close of 101 could generate
+  a five-share buy or a 20% weight without a share change. Signal windows
+  now reconcile quotes with raw data and disclosed factors at that close.
+  Tests include a genuine split whose adjusted price requires rounding.
+- Changing the MINDTREE merger ratio from 73:100 to 2:1 while retaining
+  its event ID turned a claim of 3.65 shares into 10. The ledger and
+  verifier now require all scheme terms to match the reviewed catalogue.
+
+### Evidence for review
+
+| Check | Result |
+| --- | --- |
+| Windows tests | All 961 repository tests passed twice, with UTF-8 mode enabled and disabled. A clean source copy passed all 405 backtester tests without the market publication. |
+| Week 1 submission | The strategy passed its Docker smoke test with networking disabled, two CPUs and 4 GB of memory. On the same 30-stock scenario, all 43,249 output rows matched the original submission byte for byte. Removing later dates preserved the first 21,795 rows. |
+| Guide 01 | Practice and A–E passed. The future-price change preserved the first four lines. Zero prices and duplicate dates were rejected. The RELIANCE run ended at INR 99,530.73. |
+| Reproducibility | Seeds 5371 and 3967 produced 51 byte-identical files, matching the archived runs for seeds 87, 992 and 4019. Both weight studies also matched their previous three-file outputs. |
+| Market inputs | All 85,512 same-session adjusted EQ quotes matched the raw open, high, low, close, volume and ISIN. |
+| Accounting | A separate calculation using the price export and order log matched 362,156 intraday fills across five scenarios, including the funding decisions behind 345 standard cash rejections. Standard final equity was INR 236,345.01. |
+| Corporate actions | The verifier reconciled ten claim legs and 1,241 overnight valuations. A second calculation summed each day's components to the reported total. The final INR 1,207,963.64 is an economic estimate under the [settlement assumptions](SETTLEMENTS.md). |
+| Targets | All 74,460 local targets and 89,220 generic targets met the allocation limits. Prior-year model choices, next-session quantities, fees and selected balances reconciled in both runs. |
+| Timing and portability | A separate 30-stock CSV completed in 11.2 seconds. Reversing the input order and truncating at 20 December 2023 reproduced the corresponding prefix of the weights, ledger and model choices. |
+
+The [Week 1 configuration](../horizon.yaml) exposes the strategy command.
+Its separate `backtester.main` command remains a placeholder, as described
+in the [submission instructions](../README.md#nexusweave-submission).
+These checks cover the strategy and the local simulator. They do not test
+an online submission or the future evaluator's backtest interface.
+
+The [annual selection experiment](WEIGHTS.md) still lost 97.72%. Its
+selected account ended at INR 22,756.22. Improving that strategy is a
+separate research question. The organizer's hidden runner, actual broker
+settlement and human validation remain outside these results.
+
 ## Retest of the eight findings on f1c1e9d
 
 Codex ran these developer checks on Windows with Python 3.13.5 on

@@ -9,8 +9,15 @@ from types import MappingProxyType
 from typing import Mapping
 
 from data.cleaning import EVALUATION
+from data.market import Market
 from data.share_basis import PendingAdjustment
 from .portfolio import MAX_SHARES, Portfolio, Position, amount, number_of, precision
+from .quotes import check_adjusted, check_adjusted_price, checked_sessions, daily_bar, permitted
+
+
+def check_target(symbol, target):
+    if type(target) is not int or not 0 <= target <= MAX_SHARES:
+        raise ValueError(f"Invalid target for {symbol}")
 
 
 @dataclass(frozen=True)
@@ -43,6 +50,7 @@ class Snapshot:
     fees: Decimal
     daily_return: Decimal
     drawdown: Decimal
+    pending_adjustments: tuple[tuple[str, date], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,13 +96,16 @@ def _drawdown(equity, peak):
 def _history_changes(market, ticker, start, days):
     """Read factor boundaries through this close, including the final pending check."""
     history = market.history(ticker, start, as_of=days[-1].day, adjusted=True)
-    dates = (row.day for row in days if row.day >= start and ticker in row.closes)
+    recorded = (row for row in days if row.day >= start and ticker in row.closes)
     last = None
     changes = {}
-    for day, bar in zip(dates, history, strict=True):
+    for row, bar in zip(recorded, history, strict=True):
+        day = row.day
         if bar.get("date", day) != day:
             raise ValueError(f"Misaligned adjustment for {ticker} on {day}")
+        check_adjusted(market, ticker, day, bar, days[-1].day)
         factor = Fraction(bar["factor"])
+        check_adjusted_price(row.closes[ticker], bar["close"], factor, ticker, day, "close")
         if last is not None and last != factor:
             changes[day] = last / factor
         last = factor
@@ -107,20 +118,44 @@ def _confirmed_changes(market, first_held, days, applied):
     changes = {}
     pending = set()
     for ticker, start in first_held.items():
-        if callable(getattr(market, "share_changes", None)):
-            boundaries = market.share_changes(ticker, as_of=day)
-        else:
+        provider = getattr(market, "share_changes", None)
+        direct = callable(provider)
+        boundaries = provider(ticker, as_of=day) if direct else None
+        if direct and not isinstance(boundaries, Mapping):
+            raise ValueError(f"Invalid share changes for {ticker}")
+        # Only the native book query reads the complete dated source directly.
+        # Check wrappers too, even if they return a cached native result.
+        native = (isinstance(market, Market) and getattr(provider, "__self__", None) is market
+                  and getattr(provider, "__func__", None) is Market.share_changes)
+        if direct:
+            boundaries = dict(boundaries)
+            if any(type(ex) is not date or ex > day for ex in boundaries):
+                raise ValueError(f"Invalid share boundary for {ticker} on {day}")
+        if not native:
             # A blocked lookback can conceal a different confirmed change.
             # Only continue if the adapter supplies every disclosed boundary.
             try:
-                boundaries = _history_changes(market, ticker, start, days)
+                inferred = _history_changes(market, ticker, start, days)
             except PendingAdjustment as exc:
-                if not exc.changes or None not in exc.changes.values():
+                if (exc.complete is not True or not exc.changes
+                        or None not in exc.changes.values()):
                     raise
-                boundaries = exc.changes
+                inferred = exc.changes
+            if direct:
+                def relevant(terms):
+                    return {d: v for d, v in terms.items() if d > start}
+                if relevant(boundaries) != relevant(inferred):
+                    raise PendingAdjustment(f"Inconsistent share changes for {ticker} on {day}")
+            else:
+                boundaries = inferred
+        if (market.status(ticker, day)["pending_adjustment"]
+                and None not in boundaries.values()):
+            raise PendingAdjustment(f"Missing pending share change for {ticker} on {day}")
         factors = {}
         for ex, factor in boundaries.items():
-            if not start < ex <= day:
+            if type(ex) is not date or ex > day:
+                raise ValueError(f"Invalid share boundary for {ticker} on {day}")
+            if ex <= start:
                 continue
             if factor is None:
                 pending.add((ticker, ex))
@@ -164,45 +199,57 @@ def _replay(days, trades, initial, fee_rate, changes, disputed):
 
 @precision(128, exact=True)
 def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
-             slippage_bps=0, initial_targets=None, intraday=False):
-    """decide(snapshot) returns next-open target quantities. Omitted names hold."""
+             slippage_bps=0, initial_targets=None, intraday=False, pause_on_pending=False):
+    """Decide next-open quantities. Optionally skip provisional apparent-exit closes."""
     if start < EVALUATION:
         raise ValueError("Warm-up dates cannot be traded")
     if type(intraday) is not bool:
         raise ValueError("intraday must be a boolean")
+    if type(pause_on_pending) is not bool:
+        raise ValueError("pause_on_pending must be a boolean")
     symbols = tuple(tickers)
-    if not symbols or len(set(symbols)) != len(symbols) or set(symbols) - set(market.universe):
+    if (not symbols or any(not isinstance(s, str) or not s or s != s.strip() for s in symbols)
+            or len(set(symbols)) != len(symbols) or set(symbols) - set(market.universe)):
         raise ValueError("Select distinct tickers from the market universe")
     slip = number_of(slippage_bps) / 10000
     if not slip.is_finite() or not 0 <= slip < 1:
         raise ValueError("Slippage must be in [0, 10000) basis points")
 
-    def validated(targets):
-        targets = dict(targets)
-        for symbol, target in targets.items():
-            if symbol not in symbols or type(target) is not int or not 0 <= target <= MAX_SHARES:
+    @precision()
+    def read_targets(view=None):
+        # Iterating a generator or a custom mapping executes strategy code.
+        # Finish that work before restoring the ledger's exact context.
+        targets = initial_targets if view is None else decide(view)
+        checked = {}
+        for symbol, target in (targets.items() if isinstance(targets, Mapping) else targets):
+            if symbol in checked:
+                raise ValueError(f"Duplicate target for {symbol}")
+            if symbol not in symbols:
                 raise ValueError(f"Invalid target for {symbol}")
-        return targets
+            check_target(symbol, target)
+            checked[symbol] = target
+        return checked
 
-    sessions = market.sessions(start, end)
+    sessions = checked_sessions(market, start, end)
     if not sessions:
         raise ValueError("No trading sessions")
-    decide = precision()(decide)
     session_set = set(sessions)
     account = Portfolio(cash, fee_rate)
     initial = peak = previous = account.cash
     days, trades, rejected = [], [], []
     first_held, applied, withdrawn = {}, {}, set()
     distributions = set()
+    unresolved = set()
     # Only precommitted orders can fill before the first close.
-    targets = validated({} if initial_targets is None else initial_targets)
+    targets = {} if initial_targets is None else read_targets()
+    previous_bars = {}
     for day in sessions:
         overnight = account.positions
         bars = {}
         for symbol in symbols:
-            history = market.history(symbol, day, as_of=day)
-            if history:
-                bars[symbol] = history[0]
+            bar = daily_bar(market, symbol, day)
+            if bar is not None:
+                bars[symbol] = bar
         # Signals are fixed before today's bars are read. Fund buys with sales first.
         orders = sorted((target - account.quantity(s), s) for s, target in targets.items())
         funded = []
@@ -212,7 +259,7 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                 continue
             bar = bars.get(symbol)
             reason = None
-            if not market.schedule(symbol, day)["schedule_permitted"]:
+            if not permitted(market, symbol, day):
                 reason = "restricted"
             elif not bar:
                 reason = "missing"
@@ -258,16 +305,26 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
             status = market.status(symbol, day)
             if status["pending_adjustment"] and not callable(getattr(market, "share_changes", None)):
                 raise ValueError(f"Corporate action requires review for {symbol} on {day}")
-            window = market.history(symbol, days[-1].day, as_of=day, adjusted=True)
-            if len(window) != 2 or window[0]["factor"] != 1:
+            window = tuple(market.history(symbol, days[-1].day, as_of=day, adjusted=True))
+            if (len(window) != 2 or symbol not in bars or symbol not in previous_bars
+                    or window[0]["factor"] != 1):
                 raise ValueError(f"Cannot carry {symbol} across a gap or share change on {day}")
+            check_adjusted(market, symbol, days[-1].day, window[0], day, raw=previous_bars[symbol])
+            check_adjusted(market, symbol, day, window[1], day, raw=bars[symbol])
+        previous_bars = bars
         closes = {s: amount(b["close"]) for s, b in bars.items() if b["series"] == "EQ"}
         days.append(_snapshot(account, day, closes, previous, peak))
         # Today's open is already fixed. A newly confirmed change can affect
         # this close's decision and subsequent orders, even after an apparent exit.
+        provisional = []
         if first_held:
             final = day == sessions[-1]
             changes, pending = _confirmed_changes(market, first_held, days, applied)
+            # Dropping a previously disclosed pending boundary is not confirmation.
+            for symbol, ex in unresolved:
+                if ex not in changes.get(symbol, {}) and (symbol, ex) not in pending:
+                    withdrawn.add((symbol, ex))
+            unresolved = pending.copy()
             withdrawn.update((s, ex) for s, ex in pending if ex in applied.get(s, {}))
             # A vanished notice may become relevant on a later replay if an
             # earlier confirmation restores shares. Retain the dispute.
@@ -299,16 +356,22 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                 if ex not in session_set:
                     raise ValueError(f"Non-session share change for {ticker} on {ex}")
                 prior = days[bisect_left(sessions, ex) - 1]
-                if ticker in prior.positions and (final or ticker in overnight or
-                                                   account.quantity(ticker) or (ticker, ex) in withdrawn):
+                if ticker not in prior.positions:
+                    continue
+                if final or ticker in overnight or account.quantity(ticker) or (ticker, ex) in withdrawn:
                     raise PendingAdjustment(f"Unconfirmed share change for {ticker} on {ex}")
+                provisional.append((ticker, ex))
         previous = days[-1].equity
         peak = max(peak, previous)
         if day != sessions[-1]:
+            if provisional and pause_on_pending:
+                targets = {}
+                continue
             # The private journal drives later entitlement checks. Never give
             # callbacks references to its records, even nested frozen ones.
             row = days[-1]
-            view = replace(row, closes=MappingProxyType(dict(row.closes)),
+            view = replace(row, pending_adjustments=tuple(provisional),
+                           closes=MappingProxyType(dict(row.closes)),
                            positions=MappingProxyType({s: replace(p) for s, p in row.positions.items()}))
-            targets = validated(decide(view))
+            targets = read_targets(view)
     return Result(initial, tuple(days), tuple(trades), tuple(rejected))

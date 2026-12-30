@@ -51,9 +51,26 @@ The callback receives a separate read-only end-of-day snapshot with raw EQ close
 positions, cash, equity, cumulative fees and profit or loss. It returns
 whole-share targets from 0 through 10^18 for the next session. The engine
 checks the limit before funding and requires a boolean for `intraday`.
-Omit a ticker to hold it and
-set its target to zero to sell. The final close has no callback. Remaining
+Return a mapping or an iterable of distinct ticker and quantity pairs.
+The engine consumes the entire order stream before updating the ledger.
+Omit a ticker to hold it and set its target to zero to sell.
+The final close has no callback. Remaining
 positions are valued at that close without an automatic sale.
+
+In the three-close study, `None` marks an unavailable signal and zero is a
+valid flat target. The baseline skips unavailable signals and buys five
+shares for each eligible ticker. Both modes validate the original quantity
+before converting it into an order.
+
+Raw and adjusted prices must be positive. The open and close must respect
+each supplied high or low. Adjusted feeds may supply just the close, and
+earlier volume can be fractional after a share adjustment. The current
+session must use a factor of one and whole-share volume when supplied.
+For each strategy window, the simulator compares the adjusted prices and
+volume with the raw history at the decision close. Prices divide by the
+share factor and volume multiplies by it. When the provider exposes its
+share-change history, the factors must match those disclosed by that close.
+The daily weight runner also compares the raw quotes with its execution data.
 
 ## Accounting and limits
 
@@ -74,9 +91,9 @@ positions are valued at that close without an automatic sale.
   fill, insufficient volume or insufficient funds stops the simulation.
   Missing equity marks and unresolved corporate actions affecting an
   overnight position also stop the simulation.
-- The callback engine measures price returns. Its overnight mode stops at
-  unresolved changes. Only the separate retrospective reports below use
-  the full action catalogue. They cannot fund trades or affect signals.
+- The callback engine measures price returns. Only the separate retrospective
+  reports below use the full action catalogue. They cannot fund trades or
+  affect signals.
 
 ### Holding through a split or bonus
 
@@ -103,10 +120,21 @@ Pending changes that affect a holding prevent a final valuation. Pending
 changes during a period with no exposure do not block the report.
 After a replay the engine rechecks restored holdings against other pending
 changes before calling the strategy, including when it has already re-entered.
-An older adjusted-history provider must return every disclosed boundary on
-an ambiguous lookback via `PendingAdjustment.changes`. If it cannot, the
-engine stops before the next decision. The strategy receives copies of the
-snapshot and its positions. The journal stays private for later replay.
+
+If a sale appears to close a position before a split is confirmed, the
+balance may be provisional. By default the callback receives the affected
+`(ticker, ex_date)` pairs in `snapshot.pending_adjustments`. Set
+`pause_on_pending=True` to skip the entire decision on those closes.
+Pending exposure in a live holding, a disputed entitlement or an unresolved
+final valuation stops the run. The strategy receives copies of the snapshot
+and its positions. The journal stays private for later replay.
+
+An older adjusted-history provider must supply every disclosed boundary on
+an ambiguous lookback via `PendingAdjustment.changes` with `complete=True`.
+If the provider cannot supply that evidence or the histories disagree, the
+engine stops before the next decision. A provider that omits a session or
+action consistently from every source needs an independent calendar or
+catalogue to detect the omission.
 
 A disclosed demerger resets the signal window when it becomes known and
 effective. The coverage field `distribution_ex_dates` identifies the actual
@@ -164,6 +192,28 @@ Use a fresh output directory. Generation refuses a nonempty directory.
 The last command requires the full local publication. It changes temporary
 copies to test coordinated errors and leaves the original study alone.
 
+### Acceptance for PR #3
+
+Use the same revision for the checks below and independent review. Keep
+the raw files, generated reports and local audit archives out of Git.
+
+| Check | Evidence required before review |
+| --- | --- |
+| Guide 01 §§7–8 | Practice output matches, A–E behave as documented, and the five real sessions reconcile with the stated rule and fees. |
+| Engine and reports | The complete tests, historical checks and verifier pass. The same inputs reproduce the same files. Trades conserve cash and holdings, fees reconcile, and unexplained position or entitlement changes stop valuation. |
+| Decisions | Only information available by the decision close enters targets. Appending later dates for a fixed roster preserves earlier decisions. |
+| [Daily targets](WEIGHTS.md) | Each date and ticker has one target between zero and 20%. Daily totals stay at or below 100%. A 30-stock scenario runs under five minutes on the local test machine. |
+| Review package | The proposed change includes every required source and test file. The offline tests run from a clean copy without licensed inputs. |
+
+Reopen implementation work for a reproducible failure within the supported
+inputs or a missed organizer requirement. Evaluate new strategy ideas and
+execution models separately. A losing strategy can pass the accounting
+checks. Record its actual performance and assumptions.
+
+Before merging, a teammate who did not write the change must check the
+final commit, record the outcome in the root validation log and approve
+that revision. The local benchmark cannot certify the hidden grader.
+
 ### Study format v2
 
 [The inventory](schema.py) requires nine directories and 51 files. The root
@@ -191,6 +241,11 @@ opening budget, volume limits, fills, income and daily ledgers before checking
 metrics and continuous period balances. The INFY rule has only two position
 sizes, zero and five. Entry cost includes fees and is released on full exit.
 The basket checks derive holdings and claims from prior units and source terms.
+Before checking holdings, the ledger and verifier match each scheme's ticker,
+category, source ID and date to its terms. Each scheme must match the full
+[reviewed catalogue entry](../data/portfolio_terms.py), including entitlement
+ratios, recipients and settlement terms. The date follows the data pipeline's
+order of precedence, using the ex-date first, then suspension, then record date.
 The [developer report](DEVELOPER_REVIEW.md) describes shared inputs and limitations.
 
 ### Precision and dates

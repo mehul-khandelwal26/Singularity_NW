@@ -87,7 +87,7 @@ def run(source):
                         lambda _: {ticker: 0}, cash=100000, initial_targets={ticker: 5}).days[-1]
         assert not last.positions and last.cash == Decimal(expected)
     print("Historical exits matched", flush=True)
-    with TemporaryDirectory(dir="build") as tmp:
+    with TemporaryDirectory(dir=source.resolve().parent) as tmp:
         folder = Path(tmp) / "reports"
         for attack in [("TRIDENT", "2022-01-21", "5", "0"), ("ADANIPORTS", "2026-12-18", "0", "5")]:
             shutil.copytree(source, folder, dirs_exist_ok=True)

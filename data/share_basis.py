@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Context, Decimal, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction
+from types import MappingProxyType
 
 PRICES = ("open", "high", "low", "close")
 UNIT = Decimal("1e-18")
@@ -21,9 +22,11 @@ def visible_from(day, announcement):
 class PendingAdjustment(ValueError):
     """A simulation lookback crosses a change without sufficient evidence."""
 
-    def __init__(self, message, *, changes=None):
+    def __init__(self, message, *, changes=None, complete=False):
         super().__init__(message)
-        self.changes = changes
+        # A list of pending dates alone can hide another, confirmed action.
+        self.changes = None if changes is None else MappingProxyType(dict(changes))
+        self.complete = complete
 
 
 def verified_factor(event):
@@ -182,7 +185,8 @@ class ShareBasis:
                 continue
             if available is None or available > as_of:
                 raise PendingAdjustment(f"Unconfirmed share change for {security_id} on {ex}",
-                                        changes=self.changes_as_of(security_id, as_of=as_of))
+                                        changes=self.changes_as_of(security_id, as_of=as_of),
+                                        complete=True)
             factor *= self._multipliers[security_id][ex]
         return factor
 

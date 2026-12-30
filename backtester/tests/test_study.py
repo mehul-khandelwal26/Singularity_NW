@@ -1,5 +1,5 @@
 import csv
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 from fractions import Fraction
 
@@ -9,6 +9,7 @@ from backtester.engine import simulate
 from backtester.hold import hold
 from backtester.portfolio import Portfolio
 from backtester.study import decisions, periods, replay, signal
+from backtester.tests.test_r5 import feed
 from data.portfolio_terms import SCHEMES
 from data.share_basis import PendingAdjustment
 
@@ -121,10 +122,12 @@ def test_fractional_change_cannot_destroy_cost():
 
 @pytest.mark.parametrize("origin,count", [("MINDTREE", 1), ("TATACOFFEE", 2), ("VEDL", 4)])
 def test_claims_remain_unpriced_and_separate(origin, count, tmp_path):
-    m = Feed()
     scheme = next(x for x in SCHEMES if x.origin == origin)
-    events = {m.days[4]: [("A", scheme.category, scheme, scheme.event_id)]}
-    report = hold(m, ["A"], m.start, m.end, events, tmp_path)
+    ex = date.fromisoformat(scheme.ex or scheme.suspension or scheme.record)
+    days = (ex - timedelta(days=1), ex, ex + timedelta(days=1))
+    m = feed([100]*3, symbols=[origin], days=days)
+    events = {ex: [(origin, scheme.category, scheme, scheme.event_id)]}
+    report = hold(m, [origin], days[0], days[-1], events, tmp_path)
     assert report["claims"] == count and report["final"] is None
     assert report["unvalued_days"] == 2
     with (tmp_path / "claims.csv").open() as stream:
