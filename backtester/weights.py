@@ -8,8 +8,8 @@ from pathlib import Path
 from statistics import mean, stdev
 from tempfile import TemporaryDirectory
 
-from .hold import write_table
 from .portfolio import Portfolio, amount, number_of, precision
+from .tables import write_table
 from data.share_basis import PendingAdjustment
 
 FIELDS = "date ticker open high low close volume".split()

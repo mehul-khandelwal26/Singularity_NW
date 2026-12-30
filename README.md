@@ -1,5 +1,41 @@
 # Singularity_NW
 
+## NexusWeave submission
+
+[horizon.yaml](horizon.yaml) lists the evaluator commands. The current
+[Dockerfile](Dockerfile) supports the Python strategy. The backtest,
+exchange and bot entries reserve the required commands for unfinished
+interfaces. Update their paths, image contents and dependencies when
+those programs are ready. The local study uses a different interface.
+
+Run these checks from the repository root in PowerShell with Docker running.
+
+```powershell
+docker build -t nexusweave -f Dockerfile .
+docker run --rm --network none --cpus 2 --memory 4g -v "${PWD}/backtester/tests/test_submission.py:/check.py:ro" nexusweave python /check.py
+```
+
+Without Docker, run `python backtester/tests/test_submission.py` for the
+synthetic command test. It checks the output columns, allocation limits
+and early weights after removing later dates and a new ticker.
+
+Run `python -m strategy.main --data prices.csv --out weights.csv` on a
+[seven-column scenario](backtester/WEIGHTS.md). The submission uses the
+fixed blend of three- and ten-close signals. It skips the study's yearly
+model selection and volatility scaling. Each supplied date and ticker
+pair gets a weight, zero while history is insufficient. Each position
+is capped at 20% and unused funds remain in cash.
+
+Keep the login code and market prices outside the ZIP. Check the branch
+before downloading from GitHub. The ZIP must be at most 50 MB with
+`horizon.yaml` at the root or one folder down. Check the online results
+separately from local tests.
+
+Codex assisted with the submission configuration, strategy interface,
+shared CSV helper extraction, tests and documentation.
+
+## Project overview
+
 We're building a backtester for Indian equities for the Genesis Singularity
 track. We fixed a universe of 60 stocks using the November 2021 NIFTY
 reports and 60 trading sessions of liquidity data. Each of the NIFTY 100,

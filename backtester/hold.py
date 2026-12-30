@@ -1,5 +1,4 @@
 """Retrospective accounting for a fixed first-open basket. Never used for signals."""
-import csv
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
@@ -10,6 +9,7 @@ from data.entitlements import entitlements
 from data.portfolio_terms import SCHEMES
 from data.share_basis import AUTOMATIC, verified_factor
 from .portfolio import Portfolio, amount, precision
+from .tables import write_table
 
 
 @snapshot.publication()
@@ -44,13 +44,6 @@ def catalogue():
         if dividends & changes:
             raise ValueError(f"Review dividend basis on {day} for {sorted(dividends & changes)}")
     return events
-
-
-def write_table(path, header, rows):
-    with path.open("w", encoding="utf8", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(header.split())
-        writer.writerows(rows)
 
 
 def validate_boundaries(events, days):
