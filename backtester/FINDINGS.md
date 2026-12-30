@@ -6,6 +6,10 @@ The reviewer maintains the
 
 ## Horizon v1 correction on 30 December 2026
 
+Event Horizon passed **19/19 backtester cases** and **8/8 strategy
+checks** on the corrected submission. The [validation log](../VALIDATION.md#official-horizon-results-on-30-december-2026)
+records the archive, matching commit and GitHub Actions runs.
+
 The [PR review](../VALIDATION.md#horizon-writes-the-wrong-equity-file)
 identified a nine-column response and an intraday execution assumption.
 The [v1 rules](https://github.com/GAURAVSVNIT/Singularity_Starter_Pack/blob/main/docs/backtester_spec_v1.md)

@@ -21,6 +21,9 @@ The tests use synthetic prices and need no market downloads.
 
 ## Horizon backtest
 
+The [30 December submission](../VALIDATION.md#official-horizon-results-on-30-december-2026)
+passed all 19 backtester cases and all eight strategy checks on Event Horizon.
+
 The [configured command](../horizon.yaml) runs the
 [Starter Pack v1 rules](https://github.com/GAURAVSVNIT/Singularity_Starter_Pack/blob/main/docs/backtester_spec_v1.md)
 with Python's standard library. It needs only the two supplied files.

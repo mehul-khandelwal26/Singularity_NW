@@ -2,6 +2,10 @@
 
 ## NexusWeave submission
 
+On 30 December 2026, NexusWeave passed **4 of 6 parts** on Event Horizon.
+Project files, Docker image, backtester and strategy passed all 30 checks
+across those parts. See the [official results and tested revision](VALIDATION.md#official-horizon-results-on-30-december-2026).
+
 [horizon.yaml](horizon.yaml) lists the evaluator commands. The
 [Dockerfile](Dockerfile) supports the Python strategy and backtester.
 The exchange and bot commands remain placeholders. The historical NSE

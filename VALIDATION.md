@@ -105,13 +105,11 @@ exercise and call cash flows remain flagged for portfolio review.
 
 ## PR #3 · Daily portfolio backtester · 28 December 2026
 
-**Request changes on [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).**
-The seven blocked split and bonus cases now complete. The historical
-ledgers checked below reconcile. The remaining merge blocker is the
-Horizon output contract.
+**The Horizon output issue is resolved.** The official evaluator passed
+all 19 backtester cases and all eight strategy checks for [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).
 
 - Developer - Arush Agrawal
-- Reviewer - Mehul Khandelwal (`mehul-khandelwal26`)
+- Initial review and Horizon v1 correction - Mehul Khandelwal (`mehul-khandelwal26`)
 - Initial review - [`a0f11ad6bd182e5948f26d091db51c49809aa08a`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a0f11ad6bd182e5948f26d091db51c49809aa08a)
 - Retest - [`a73ddb6`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a73ddb6fbfc1f1ca41a0383f5567e036fb30fd46) on 28 December 2026
 - Environment - Windows 11 build 26300, Python 3.14.3, pytest 9.2.0 and
@@ -119,20 +117,51 @@ Horizon output contract.
 - Inputs - Synthetic test cases and the local NSE export for 60 stocks.
   The evaluation ran from 20 December 2021 through 18 December 2026.
 
+### Official Horizon results on 30 December 2026
+
+NexusWeave submitted `nexusweave-pr3-v1.zip` at 20:49:24 as shown on
+the Event Horizon results page. The score rose from **3/6 to 4/6**
+when the backtester passed. The exchange and bot are outside this PR.
+
+| Component | Checks passed |
+| --- | ---: |
+| Project files | 2/2 |
+| Docker image | 1/1 |
+| Backtester | 19/19 |
+| Strategy | 8/8 |
+| **Total across these four components** | **30/30** |
+
+All 127 files in the local submission archive matched the clean checkout
+of [`ccd4eae`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/ccd4eaeb554dcdd69aebc66719d07a37ab67aa5a)
+byte for byte. The archive excluded the four tracked CSV files.
+Its SHA-256 was `fca0c9d07d87088c32ebdc236d762cda20815dae6fa900c95c82388c533e3e47`.
+
+The corrected command writes `date,equity` at the supplied path and
+carries fractional holdings between rebalances. The [three-session retest](backtester/FINDINGS.md#rechecking-the-three-session-example)
+ended at INR 10,997.1996 as calculated by hand. The original intraday
+comparison still ends at INR 10,182.11.
+
+Both GitHub Actions runs passed on `ccd4eae` —
+[Backtester #7](https://github.com/mehul-khandelwal26/Singularity_NW/actions/runs/52778711547)
+and [Submission smoke test #5](https://github.com/mehul-khandelwal26/Singularity_NW/actions/runs/52778711566).
+The [local study retest](backtester/FINDINGS.md#horizon-v1-correction-on-30-december-2026)
+also reconciled the 1,241 modeled overnight valuations after the missing
+BSE inputs were restored. All 51 files matched across two runs.
+
 ### Review of [`b6d0ae6`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/b6d0ae66333648f29f531631a39432843ff5b980) on 30 December 2026
 
 #### Horizon writes the wrong equity file
 
 The Submission Guide, section 3.1, page 5, specifies `date,equity` at
 the path supplied to `--out`. With `--out result.csv`,
-[the command](backtester/main.py) copied the full study ledger. Its first
+[the command at that revision](https://github.com/mehul-khandelwal26/Singularity_NW/blob/b6d0ae66333648f29f531631a39432843ff5b980/backtester/main.py) copied the full study ledger. Its first
 two columns were `date,cash`, and equity was third. With `--out result`
 it created a directory containing four files. A reader expecting two
 fields or a file at the supplied path cannot rely on either output.
 
-The [submission test](backtester/tests/test_submission.py) compares the
-two exports byte for byte. They agree because both use the same writer.
-It never checks the required header. The earlier 3/6 score predates this
+The [original submission test](https://github.com/mehul-khandelwal26/Singularity_NW/blob/b6d0ae66333648f29f531631a39432843ff5b980/backtester/tests/test_submission.py) compared the
+two exports byte for byte. They agreed because both used the same writer.
+It never checked the required header. The earlier 3/6 score predates this
 command and gives no evidence about how the grader handles these outputs.
 
 **Required change.** Write one CSV with exactly `date,equity` at the
