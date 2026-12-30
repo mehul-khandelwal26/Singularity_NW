@@ -19,6 +19,45 @@ the final session's open. It needs at least three sessions. The default
 RELIANCE example uses INR 100,000 and five shares over 14–18 December 2026.
 The tests use synthetic prices and need no market downloads.
 
+## Horizon backtest
+
+The [configured command](../horizon.yaml) takes seven-column scenario prices
+and daily weights. It runs with Python's standard library inside the same
+image as the strategy. No NSE account, original market files or network
+connection are required. From the repository root run
+
+```powershell
+python -m strategy.main --data prices.csv --out build/targets.csv
+python -m backtester.main --prices prices.csv --weights build/targets.csv --cash 1000000 --cost 0.001 --out build/scenario
+```
+
+- [Scenario prices](WEIGHTS.md) must already be comparable across dates.
+  Supply `date,ticker,weight` for every observed pair, including zero targets.
+  An absent quote can have a zero row for a known ticker. Rows may be
+  unordered. Duplicate keys, negative weights, targets over 20%, daily
+  totals over 100% and missing decisions are errors, even on the last date.
+- Start in cash. A target at close t sizes a whole-share buy at the next
+  supplied open using that target's share of available cash including the
+  buy fee. Each fill exits at that session's close. The last decision
+  expires. Missing quotes, insufficient volume for both sides and budgets
+  below one share produce a rejection. Skipped orders never fund other buys.
+- Following Finance Basics, `--cost` is a fraction of traded value charged
+  on each side. For example, `0.001` charges 0.1% on each buy and sale.
+  This scenario uses the [same intraday assumptions](WEIGHTS.md) as the
+  local weight comparison. It excludes slippage and taxes.
+- Use a new or empty output folder for `equity.csv`, `trades.csv`,
+  `rejected.csv` and `summary.json`. A path ending in `.csv` writes just
+  the equity file and replaces an earlier file only after successful
+  calculation. The equity columns are `date,cash,equity,realized,unrealized,fees,daily_return,drawdown,weight_turnover`.
+  Fees and realized P&L are cumulative. Closing stock exposure is zero.
+  A zero rejected quantity indicates an unavailable price or a budget
+  below one share.
+
+The repository specifies the command flags. The team chose the output
+layout and execution model because an official output example and the
+online grader were unavailable. Run `python backtester/tests/test_submission.py`
+to check both commands on synthetic prices.
+
 ## Checking the core fixes
 
 Run the split, order, reporting and weight tests without market downloads.
@@ -97,12 +136,19 @@ The daily weight runner also compares the raw quotes with its execution data.
 
 ### Holding through a split or bonus
 
-If a share change is already disclosed but its factor is still pending on
-the ex-date, `simulate()` stops for an exposed position. Extending the end
-date past confirmation does not resume the run. This affected all seven
-[historical cases tested](../VALIDATION.md#holding-through-a-split-or-bonus-at-cdf12cb).
-The fixed buy-and-hold report uses retrospective terms and can value those
-positions. Intraday trades close before the next session.
+When the provider identifies a pending split or bonus at the ex-date
+close, `simulate()` preserves fills already made and suspends new decisions
+across the account. It checks raw marks each day without guessing a ratio.
+No orders are repeated while decisions are paused. On confirmation the
+engine restates share counts and balances from the ex-date and resumes
+at that close if another session remains. `result.paused_closes` lists
+the skipped decisions. No callback receives the temporary account values.
+
+The same pause applies to a late notice on a continuously held position
+from its disclosure close. Earlier decisions stay fixed. Buying at the
+ex-date open does not confer an entitlement. Selling then still leaves a
+claim on the preceding holding. The historical audit exercises all seven
+[previously blocked cases](../VALIDATION.md#holding-through-a-split-or-bonus-at-cdf12cb).
 
 ### Late share changes
 
@@ -125,8 +171,9 @@ If a sale appears to close a position before a split is confirmed, the
 balance may be provisional. By default the callback receives the affected
 `(ticker, ex_date)` pairs in `snapshot.pending_adjustments`. Set
 `pause_on_pending=True` to skip the entire decision on those closes.
-Pending exposure in a live holding, a disputed entitlement or an unresolved
-final valuation stops the run. The strategy receives copies of the snapshot
+An ambiguous re-entry or retrospectively restored exposure to another
+unconfirmed action, a disputed entitlement or an unresolved final
+valuation still stops the run. The strategy receives copies of the snapshot
 and its positions. The journal stays private for later replay.
 
 An older adjusted-history provider must supply every disclosed boundary on

@@ -145,11 +145,14 @@ def allocate(scores, returns=()):
 
 def execute(cash, weights, quotes):
     """Opening budgets are fixed before any check of full-day volume."""
-    return _execute(Portfolio(cash, FEE), weights, quotes)
+    return execute_session(Portfolio(cash, FEE), weights, quotes)
 
 
 @precision(128, exact=True)
-def _execute(account, weights, quotes):
+def execute_session(account, weights, quotes, *, on_fill=None, on_reject=None):
+    """Run one flat-to-flat session, optionally recording the actual fills."""
+    if account.positions:
+        raise ValueError("Intraday weight execution must start in cash")
     # Keep the ledger across sessions. Cash from exact fee arithmetic can
     # legitimately have more decimal places than an external starting amount.
     cash, prior_fees = account.cash, account.fees
@@ -162,6 +165,8 @@ def _execute(account, weights, quotes):
             continue
         if s not in quotes:
             skipped += 1
+            if on_reject:
+                on_reject(s, 0, "missing")
             continue
         op = quotes[s][0]
         orders[s] = int((cash * w) // (op * (1 + account.fee_rate)))
@@ -169,11 +174,18 @@ def _execute(account, weights, quotes):
         op, close, volume = quotes[s]
         if not qty or volume_of(volume) < 2*qty:
             skipped += 1
+            if on_reject:
+                on_reject(s, qty, "insufficient volume" if qty else "below one share")
             continue
-        account.trade(s, qty, op)
+        fee = account.trade(s, qty, op)
+        if on_fill:
+            on_fill(s, qty, op, fee, "open")
     positions = account.positions
     for s, position in positions.items():
-        account.trade(s, -position.shares, quotes[s][1])
+        price = quotes[s][1]
+        fee = account.trade(s, -position.shares, price)
+        if on_fill:
+            on_fill(s, -position.shares, price, fee, "close")
     return account.cash, account.fees - prior_fees, len(positions), skipped
 
 
@@ -233,7 +245,7 @@ def evaluate(bars, folder, *, market=None, start=None):
                               *(accounts[m].cash for m in MODELS)))
             for name in names:
                 initial = accounts[name].cash
-                final, fees, trades, skipped = _execute(accounts[name], pending[name], bars[day])
+                final, fees, trades, skipped = execute_session(accounts[name], pending[name], bars[day])
                 returns[name].append(Fraction(final) / Fraction(initial) - 1)
                 ledger.append((day, name, initial, final, fees, trades, skipped))
             scores = signals(symbols, bars, days[max(0, i-9):i+1], market)

@@ -2,11 +2,10 @@
 
 ## NexusWeave submission
 
-[horizon.yaml](horizon.yaml) lists the evaluator commands. The current
-[Dockerfile](Dockerfile) supports the Python strategy. The backtest,
-exchange and bot entries reserve the required commands for unfinished
-interfaces. Update their paths, image contents and dependencies when
-those programs are ready. The local study uses a different interface.
+[horizon.yaml](horizon.yaml) lists the evaluator commands. The
+[Dockerfile](Dockerfile) supports the Python strategy and backtester.
+The exchange and bot commands remain placeholders. The historical NSE
+study runs separately with licensed data.
 
 Run these checks from the repository root in PowerShell with Docker running.
 
@@ -16,8 +15,9 @@ docker run --rm --network none --cpus 2 --memory 4g -v "${PWD}/backtester/tests/
 ```
 
 Without Docker, run `python backtester/tests/test_submission.py` for the
-synthetic command test. It checks the output columns, allocation limits
-and early weights after removing later dates and a new ticker.
+synthetic command test. It checks the output columns, allocation limits,
+earlier weights after removing later dates and a new ticker, and next-open
+fills, fees and balances in both backtest output modes.
 
 Run `python -m strategy.main --data prices.csv --out weights.csv` on a
 [seven-column scenario](backtester/WEIGHTS.md). The submission uses the
@@ -25,6 +25,11 @@ fixed blend of three- and ten-close signals. It skips the study's yearly
 model selection and volatility scaling. Each supplied date and ticker
 pair gets a weight, zero while history is insufficient. Each position
 is capped at 20% and unused funds remain in cash.
+
+Replay the targets with
+`python -m backtester.main --prices prices.csv --weights weights.csv --cash 1000000 --cost 0.001 --out build/scenario`.
+The [backtest instructions](backtester/README.md#horizon-backtest) explain
+the timing, cost units and output formats assumed for local testing.
 
 Keep the login code and market prices outside the ZIP. Check the branch
 before downloading from GitHub. The ZIP must be at most 50 MB with

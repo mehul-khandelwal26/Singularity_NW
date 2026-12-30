@@ -4,7 +4,36 @@ Arush Agrawal developed the [backtester](README.md) for [PR #3](https://github.c
 The reviewer maintains the
 [project validation log](../VALIDATION.md#pr-3--daily-portfolio-backtester--28-december-2026).
 
-## Local acceptance check on 30 December 2026
+## Horizon backtest and held share changes on 30 December 2026
+
+Codex ran the developer checks on Windows and in a Linux container using
+the working tree based on `6705596`. The [backtest command](README.md#horizon-backtest)
+replays supplied weights without selecting a strategy. The tests use
+the project's next-open entry, same-day close exit and a per-side cost
+of 0.001. The organizer's exact output schema and hidden grader were
+unavailable. These are local results.
+
+| Check | Observed result |
+| --- | --- |
+| Repository and offline tests | 1,002 tests passed twice with UTF-8 mode enabled and disabled. A copy without licensed inputs passed all 446 backtester tests. |
+| Week 1 Docker workflow | Both commands passed the synthetic test. The 30-stock strategy and replay took 9.8 seconds together with two CPUs, 4 GB of memory and networking disabled. |
+| 60-stock strategy replay | 85,512 targets over 1,487 sessions produced 48,344 fills and 14,620 skips. Cash fell from INR 1,000,000 to INR 8,728.90, a loss of 99.13%. Total fees were INR 437,835.40. |
+| Independent check | Integer calculations matched every daily balance, fee, fill and rejection on the 30- and 60-stock scenarios. Replaying the separate annual selection weights matched all 1,487 balances of the generic weight study. |
+| Historical study | All 51 files matched the earlier study. The verifier reconciled 345 standard cash rejections, ten claim legs and 1,241 modeled overnight balances. |
+
+The 60-stock scenario uses the raw price export as a generic input to test
+the command. It includes warm-up dates and lacks the local market's separate
+corporate-action feed. Its loss is specific to these inputs, weights, fees
+and execution assumptions. The strategy itself was unchanged.
+
+The [historical audit](tests/historical_audit.py) repeated the seven
+[holding windows](../VALIDATION.md#holding-through-a-split-or-bonus-at-cdf12cb).
+All four splits and three bonuses paused decisions at the ex-date close
+and resumed at the next close. Holdings, acquisition cost and daily
+equity reconciled for all eight sessions in each window. A simulation
+ending with a pending entitlement still refuses to publish a final value.
+
+## Earlier local acceptance check on 30 December 2026
 
 Codex checked the working tree based on Mehul's Week 1 submission
 [`e85d5eb`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/e85d5ebaeb0462b5b59060966ec2284a5e8f5677) against the
@@ -71,11 +100,8 @@ and the valid merger passed. All 20 pass on the updated code.
 | Targets | All 74,460 local targets and 89,220 generic targets met the allocation limits. Prior-year model choices, next-session quantities, fees and selected balances reconciled in both runs. |
 | Timing and portability | A separate 30-stock CSV completed in 11.2 seconds. Reversing the input order and truncating at 20 December 2023 reproduced the corresponding prefix of the weights, ledger and model choices. |
 
-The [Week 1 configuration](../horizon.yaml) exposes the strategy command.
-Its separate `backtester.main` command remains a placeholder, as described
-in the [submission instructions](../README.md#nexusweave-submission).
-These checks cover the strategy and the local simulator. They do not test
-an online submission or the future evaluator's backtest interface.
+This earlier run covered the strategy and local simulator before the
+separate `backtester.main` command was implemented.
 
 The [annual selection experiment](WEIGHTS.md) still lost 97.72%. Its
 selected account ended at INR 22,756.22. Improving that strategy is a

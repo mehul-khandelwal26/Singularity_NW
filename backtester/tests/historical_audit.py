@@ -77,6 +77,44 @@ def coordinated(folder, market, ticker, day, original, changed):
         verify.verify(folder)
 
 
+def holding_through_changes(market):
+    """Repeat the seven review windows against the published action catalogue."""
+    sessions = market.sessions(study.EVALUATION, study.END)
+    cases = set()
+    for ex, terms in study.catalogue().items():
+        if ex not in sessions:
+            continue
+        for ticker, kind, ratio, _ in terms:
+            if kind not in ("split", "bonus"):
+                continue
+            i = sessions.index(ex)
+            window = sessions[i-2:i+6]
+            seen = {}
+            def observe(row):
+                seen[row.day] = row
+                return {}
+
+            result = simulate(market, [ticker], window[0], window[-1], observe,
+                              initial_targets={ticker: 5}, cash=100000)
+            assert result.paused_closes == (ex,)
+            assert tuple(seen) == window[:2] + window[3:-1]
+            assert len(result.trades) == 1
+            opening = Decimal(str(market.history(ticker, window[0], as_of=window[0])[0]["open"]))
+            basis = 5 * opening * Decimal("1.001")
+            for day, row in zip(window, result.days, strict=True):
+                expected = 5 if day < ex else 5 * ratio
+                close = Decimal(str(market.history(ticker, day, as_of=day)[0]["close"]))
+                assert row.day == day and row.positions[ticker].shares == expected
+                assert row.positions[ticker].cost == basis
+                assert row.equity == 100000 - basis + int(expected) * close
+                if day in seen:
+                    assert seen[day].positions == row.positions and seen[day].equity == row.equity
+            cases.add((ticker, kind))
+    assert cases == {(s, "split") for s in ("JUBLFOOD", "MAZDOCK", "NAUKRI", "COFORGE")} | {
+        (s, "bonus") for s in ("BPCL", "RELIANCE", "METROPOLIS")}
+    print("Reconciled all seven held splits and bonuses through confirmation", flush=True)
+
+
 def run(source):
     market = study.load()
     for ticker, start, end, expected in [
@@ -97,6 +135,7 @@ def run(source):
         path = folder / "summary.json"
         info = schema.summary(path)
         missing_fields(path, info)
+        holding_through_changes(market)
         days = list(map(str, market.sessions(study.EVALUATION, study.END)))
         dates = list(map(str, market.sessions(FIRST, study.END)))
         prices = {(r["date"], r["ticker"]): r for r in verify.read(dataset.OUTPUT)}

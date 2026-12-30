@@ -8,8 +8,6 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Mapping
 
-from data.cleaning import EVALUATION
-from data.market import Market
 from data.share_basis import PendingAdjustment
 from .portfolio import MAX_SHARES, Portfolio, Position, amount, number_of, precision
 from .quotes import check_adjusted, check_adjusted_price, checked_sessions, daily_bar, permitted
@@ -59,6 +57,7 @@ class Result:
     days: tuple[Snapshot, ...]
     trades: tuple[Trade, ...]
     rejected: tuple[Rejection, ...] = ()
+    paused_closes: tuple[date, ...] = ()
 
     @property
     @precision()
@@ -112,8 +111,34 @@ def _history_changes(market, ticker, start, days):
     return changes
 
 
+def _check_carry(market, symbol, prior, day, before, current):
+    """Check the two raw marks even if a disclosed action blocks rebasing."""
+    if not before or not current or before["series"] != "EQ" or current["series"] != "EQ":
+        raise ValueError(f"Cannot carry {symbol} across a gap on {day}")
+    try:
+        window = tuple(market.history(symbol, prior, as_of=day, adjusted=True))
+    except PendingAdjustment as exc:
+        if (exc.complete is not True or not exc.changes
+                or day not in exc.changes or exc.changes[day] is not None):
+            raise
+        # Check each quote on its own basis. The ratio is still unknown.
+        for session, raw in ((prior, before), (day, current)):
+            rows = tuple(market.history(symbol, session, as_of=session, adjusted=True))
+            if len(rows) != 1:
+                raise ValueError(f"Cannot carry {symbol} across a gap on {session}")
+            check_adjusted(market, symbol, session, rows[0], session, raw=raw)
+        return True
+    if len(window) != 2 or window[0]["factor"] != 1:
+        raise ValueError(f"Cannot carry {symbol} across a gap or share change on {day}")
+    check_adjusted(market, symbol, prior, window[0], day, raw=before)
+    check_adjusted(market, symbol, day, window[1], day, raw=current)
+    return False
+
+
 def _confirmed_changes(market, first_held, days, applied):
     """Keep watching apparently closed positions without reading future notices."""
+    from data.market import Market
+
     day = days[-1].day
     changes = {}
     pending = set()
@@ -150,7 +175,7 @@ def _confirmed_changes(market, first_held, days, applied):
                 boundaries = inferred
         if (market.status(ticker, day)["pending_adjustment"]
                 and None not in boundaries.values()):
-            raise PendingAdjustment(f"Missing pending share change for {ticker} on {day}")
+            raise PendingAdjustment(f"Corporate action lacks pending terms for {ticker} on {day}")
         factors = {}
         for ex, factor in boundaries.items():
             if type(ex) is not date or ex > day:
@@ -200,7 +225,10 @@ def _replay(days, trades, initial, fee_rate, changes, disputed):
 @precision(128, exact=True)
 def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
              slippage_bps=0, initial_targets=None, intraday=False, pause_on_pending=False):
-    """Decide next-open quantities. Optionally skip provisional apparent-exit closes."""
+    """Pause across disclosed unit changes. Also skip late provisional exits if requested."""
+    # The scenario runner shares the ledger types without the NSE publication.
+    from data.cleaning import EVALUATION
+
     if start < EVALUATION:
         raise ValueError("Warm-up dates cannot be traded")
     if type(intraday) is not bool:
@@ -240,6 +268,9 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
     first_held, applied, withdrawn = {}, {}, set()
     distributions = set()
     unresolved = set()
+    deferred = set()
+    held_from = {}
+    paused = []
     # Only precommitted orders can fill before the first close.
     targets = {} if initial_targets is None else read_targets()
     previous_bars = {}
@@ -302,15 +333,15 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
         # Check overnight exposure even when the position was sold at the open.
         for symbol in overnight:
             first_held.setdefault(symbol, days[-1].day)
-            status = market.status(symbol, day)
-            if status["pending_adjustment"] and not callable(getattr(market, "share_changes", None)):
-                raise ValueError(f"Corporate action requires review for {symbol} on {day}")
-            window = tuple(market.history(symbol, days[-1].day, as_of=day, adjusted=True))
-            if (len(window) != 2 or symbol not in bars or symbol not in previous_bars
-                    or window[0]["factor"] != 1):
-                raise ValueError(f"Cannot carry {symbol} across a gap or share change on {day}")
-            check_adjusted(market, symbol, days[-1].day, window[0], day, raw=previous_bars[symbol])
-            check_adjusted(market, symbol, day, window[1], day, raw=bars[symbol])
+            # Record the live holding interval before any retrospective replay.
+            # A reconstructed residual must not look like an uninterrupted hold.
+            if account.quantity(symbol):
+                held_from.setdefault(symbol, days[-1].day)
+            else:
+                held_from.pop(symbol, None)
+            if _check_carry(market, symbol, days[-1].day, day,
+                            previous_bars.get(symbol), bars.get(symbol)):
+                deferred.add((symbol, day))
         previous_bars = bars
         closes = {s: amount(b["close"]) for s, b in bars.items() if b["series"] == "EQ"}
         days.append(_snapshot(account, day, closes, previous, peak))
@@ -320,6 +351,11 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
         if first_held:
             final = day == sessions[-1]
             changes, pending = _confirmed_changes(market, first_held, days, applied)
+            for symbol, ex in deferred.copy():
+                if (symbol, ex) not in pending:
+                    if ex == day or ex not in changes.get(symbol, {}):
+                        raise PendingAdjustment(f"Inconsistent share change for {symbol} on {ex}")
+                    deferred.remove((symbol, ex))
             # Dropping a previously disclosed pending boundary is not confirmation.
             for symbol, ex in unresolved:
                 if ex not in changes.get(symbol, {}) and (symbol, ex) not in pending:
@@ -358,13 +394,23 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                 prior = days[bisect_left(sessions, ex) - 1]
                 if ticker not in prior.positions:
                     continue
-                if final or ticker in overnight or account.quantity(ticker) or (ticker, ex) in withdrawn:
+                if final or (ticker, ex) in withdrawn:
+                    raise PendingAdjustment(f"Unconfirmed share change for {ticker} on {ex}")
+                if (ticker, ex) in deferred:
+                    continue
+                if held_from.get(ticker, day) < ex:
+                    # A late notice can also suspend a continuously held lot.
+                    # Decisions before disclosure stay exactly as they were.
+                    deferred.add((ticker, ex))
+                    continue
+                if ticker in overnight or account.quantity(ticker):
                     raise PendingAdjustment(f"Unconfirmed share change for {ticker} on {ex}")
                 provisional.append((ticker, ex))
         previous = days[-1].equity
         peak = max(peak, previous)
         if day != sessions[-1]:
-            if provisional and pause_on_pending:
+            if deferred or (provisional and pause_on_pending):
+                paused.append(day)
                 targets = {}
                 continue
             # The private journal drives later entitlement checks. Never give
@@ -374,4 +420,4 @@ def simulate(market, tickers, start, end, decide, *, cash, fee_rate="0.001",
                            closes=MappingProxyType(dict(row.closes)),
                            positions=MappingProxyType({s: replace(p) for s, p in row.positions.items()}))
             targets = read_targets(view)
-    return Result(initial, tuple(days), tuple(trades), tuple(rejected))
+    return Result(initial, tuple(days), tuple(trades), tuple(rejected), tuple(paused))
