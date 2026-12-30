@@ -105,19 +105,122 @@ exercise and call cash flows remain flagged for portfolio review.
 
 ## PR #3 · Daily portfolio backtester · 28 December 2026
 
-**All seven original findings passed the 30 December retest.** A separate
-NSE check found a limit on overnight strategies. The callback simulator
-stops if a split or bonus is pending while shares are held. [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3)
-still needs teammate sign-off. The BSE valuation remains unverified locally.
+**Request changes on [PR #3](https://github.com/mehul-khandelwal26/Singularity_NW/pull/3).**
+The seven blocked split and bonus cases now complete. The historical
+ledgers checked below reconcile. The remaining merge blocker is the
+Horizon output contract.
 
 - Developer - Arush Agrawal
-- Reviewer - Mehul Khandelwal (`mehul-khandelwal26`), with Codex assistance
+- Reviewer - Mehul Khandelwal (`mehul-khandelwal26`)
 - Initial review - [`a0f11ad6bd182e5948f26d091db51c49809aa08a`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a0f11ad6bd182e5948f26d091db51c49809aa08a)
 - Retest - [`a73ddb6`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/a73ddb6fbfc1f1ca41a0383f5567e036fb30fd46) on 28 December 2026
 - Environment - Windows 11 build 26300, Python 3.14.3, pytest 9.2.0 and
   pyarrow 27.0.0 in the project `.venv`.
 - Inputs - Synthetic test cases and the local NSE export for 60 stocks.
   The evaluation ran from 20 December 2021 through 18 December 2026.
+
+### Review of [`b6d0ae6`](https://github.com/mehul-khandelwal26/Singularity_NW/commit/b6d0ae66333648f29f531631a39432843ff5b980) on 30 December 2026
+
+#### Horizon writes the wrong equity file
+
+The Submission Guide, section 3.1, page 5, specifies `date,equity` at
+the path supplied to `--out`. With `--out result.csv`,
+[the command](backtester/main.py) copied the full study ledger. Its first
+two columns were `date,cash`, and equity was third. With `--out result`
+it created a directory containing four files. A reader expecting two
+fields or a file at the supplied path cannot rely on either output.
+
+The [submission test](backtester/tests/test_submission.py) compares the
+two exports byte for byte. They agree because both use the same writer.
+It never checks the required header. The earlier 3/6 score predates this
+command and gives no evidence about how the grader handles these outputs.
+
+**Required change.** Write one CSV with exactly `date,equity` at the
+supplied path, including paths without a suffix. Keep detailed reports
+behind a separate local option. Check the exact header and both fields
+on every row against a hand calculation.
+
+#### Three-session replay
+
+Use ticker A on 5–7 January 2026. Set high and low to the larger and
+smaller of open and close. Start with INR 10,000 and charge 0.001 per side.
+
+| Date | Open | Close | Volume | Closing target | Expected equity | Observed equity |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2026-01-05 | 100 | 100 | 500 | 0.20 | 10,000.00 | 10,000.00 |
+| 2026-01-06 | 100 | 110 | 38 | 0.20 | 10,186.01 | 10,186.01 |
+| 2026-01-07 | 150 | 150 | 500 | 0 | 10,182.11 | 10,182.11 |
+
+The first INR 2,000 budget bought 19 shares after fees. The sale at
+110 earned INR 190 gross and cost INR 3.99 across both fills. The next
+13-share round trip lost INR 3.90 in fees despite a flat price.
+
+**Execution assumption to confirm.** The engine sold all 19 shares at
+110 despite the unchanged 20% target. It therefore missed the overnight
+move to 150 and paid for a new round trip. That is consistent with the
+local intraday model. Check position carry, weight coverage, whole-share
+rounding and cost units against `docs/backtester_spec_v1.md` before
+predicting the grader's equity curve. That specification was unavailable
+for this review. The guide alone does not settle those questions.
+
+#### Historical execution and accounting
+
+The signal verifier checked 74,460 decisions against three preceding
+sessions and dated notices. There were 35,457 buy signals, 35,539 flat
+targets and 3,464 unavailable signals. Every decision date was the
+session immediately before execution.
+
+A separate calculation used the raw EQ export, signals and recorded
+rejections. For each fill it applied adverse slippage to the raw open
+or close, then charged the scenario fee on the absolute trade value.
+Across 362,156 fills, cash stayed nonnegative and all intraday positions
+closed. Daily cash, equity, cumulative fees, returns and drawdowns matched.
+
+| Run | Fills | Fees (INR) | Ending equity (INR) |
+| --- | ---: | ---: | ---: |
+| Standard | 70,216 | 536,704.99 | 236,345.01 |
+| Eligible-stock baseline | 99,134 | 635,263.63 | 73,015.42 |
+| No fees | 70,906 | 0.00 | 776,277.80 |
+| Double fees | 57,266 | 785,759.91 | 26,298.04 |
+| Five basis points of slippage | 64,634 | 471,820.97 | 79,029.25 |
+
+The standard run also matched a separate reconstruction of all 349
+rejections using opening cash, the trading schedule and series status.
+There were 345 cash shortfalls, two missing quotes, one non-EQ quote
+and one restriction. Sale proceeds at the close never funded opening buys.
+Even without fees the strategy lost INR 223,722.20. Changing fees also
+changed which orders the account could afford.
+
+#### Overnight holdings
+
+- **Splits and bonuses.** The [seven windows](#holding-through-a-split-or-bonus-at-cdf12cb)
+  passed across 56 session observations. Each account bought five shares
+  once, skipped the ex-date callback and resumed at the next close.
+  The adjusted quantities, unchanged acquisition cost and daily marks
+  matched the published terms and raw closes.
+- **INFY.** Rebuilding positions from the signals and applying dividends
+  to the previous close's shares matched all 1,241 daily balances.
+  Price equity ended at INR 993,545.63. The separate INR 407.50 accrual
+  brought gross equity to INR 993,953.13 without increasing buying power.
+- **60-stock basket.** The strict report left 1,072 daily values blank.
+  The study stopped in `bse.prices()` before writing the final summary.
+  The three pinned BSE files and `500285.csv` were absent. The modeled
+  SpiceJet marks, full verifier and two-run file comparison remain
+  unverified on this machine. See the [input instructions](backtester/SETTLEMENTS.md#local-inputs).
+
+#### Reproduction
+
+Run from the repository root in the project environment. The suite
+passed all 1,002 tests. The historical command requires a fresh output
+folder. The last two commands use the three-session inputs above.
+
+```powershell
+python -m pytest -q --tb=short
+python -c "from backtester.tests.historical_audit import holding_through_changes as check; from backtester.study import load; check(load())"
+python -m backtester.study --output build/pr3-b6d0ae6
+python -S -m backtester.main --prices prices.csv --weights weights.csv --cash 10000 --cost 0.001 --out result.csv
+python -S -m backtester.main --prices prices.csv --weights weights.csv --cash 10000 --cost 0.001 --out result
+```
 
 ### Core retest on 30 December 2026
 

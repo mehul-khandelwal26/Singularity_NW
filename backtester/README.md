@@ -53,10 +53,13 @@ python -m backtester.main --prices prices.csv --weights build/targets.csv --cash
   A zero rejected quantity indicates an unavailable price or a budget
   below one share.
 
-The repository specifies the command flags. The team chose the output
-layout and execution model because an official output example and the
-online grader were unavailable. Run `python backtester/tests/test_submission.py`
-to check both commands on synthetic prices.
+**Submission compatibility.** Section 3.1 of the Submission Guide asks
+for `date,equity` at the supplied output path. The current command writes
+the nine-column ledger or creates a report folder. The
+[PR review](../VALIDATION.md#horizon-writes-the-wrong-equity-file)
+shows the mismatch and a three-session example. The synthetic check in
+`python backtester/tests/test_submission.py` exercises both commands
+under our intraday assumptions. It does not establish grader compatibility.
 
 ## Checking the core fixes
 
@@ -66,8 +69,9 @@ Run the split, order, reporting and weight tests without market downloads.
 .\.venv\Scripts\python.exe -m pytest -q backtester/tests/test_review.py backtester/tests/test_extended_review.py backtester/tests/test_weights.py
 ```
 
-The [30 December retest](../VALIDATION.md#core-retest-on-30-december-2026)
-covers these cases and the local NSE replay. Reproducing the modeled
+The [latest NSE replay](../VALIDATION.md#historical-execution-and-accounting)
+also checks [held splits and bonuses](../VALIDATION.md#overnight-holdings).
+Reproducing the modeled
 overnight basket also requires the [BSE inputs](SETTLEMENTS.md#local-inputs).
 
 ## Writing a rule
